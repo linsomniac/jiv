@@ -1,0 +1,54 @@
+[package]
+name = "jiv"
+version = "0.1.0"
+edition = "2024"
+description = "A keyboard-driven image viewer and non-destructive editor, in the spirit of xv"
+license = "CC0-1.0"
+repository = "https://github.com/linsomniac/jiv"
+readme = "README.md"
+keywords = ["image", "viewer", "editor", "xv"]
+categories = ["multimedia::images", "graphics"]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+egui = "0.38"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
+kamadak-exif = "0.6"
+pollster = "1"
+rayon = "1"
+rfd = "0.18"
+tempfile = "3"
+# Not used directly; its default features give windows a title bar on GNOME/Wayland.
+winit = "0.30"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe"] }
+
+# AIDEV-NOTE: Only what `$auto` finds is linked. The rest is opened at run time, so a missing name
+# here shows up as a program that will not start, not as a build error. The package job starts it.
+[package.metadata.deb]
+maintainer = "Sean Reifschneider <jafo00@gmail.com>"
+section = "graphics"
+revision = ""
+depends = "$auto, libegl1, libgl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"
+recommends = "libfontconfig1, xdg-desktop-portal"
+suggests = "cups-bsd"
+extended-description = """\
+jiv is a spiritual successor to John Bradley's xv. Edits are kept as a recipe
+and always computed from the original file, so shrinking, enlarging and
+adjusting colors never cost quality."""
+assets = [
+    ["target/release/jiv", "usr/bin/", "755"],
+    ["jiv.desktop", "usr/share/applications/", "644"],
+    ["README.md", "usr/share/doc/jiv/", "644"],
+]
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# The pixel engine is unusably slow unoptimised, which makes debug builds misleading.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

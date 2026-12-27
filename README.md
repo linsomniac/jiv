@@ -1,0 +1,121 @@
+# jiv
+
+A keyboard-driven image viewer and editor for Linux, macOS and Windows. It is a spiritual
+successor to John Bradley's [xv](http://www.trilon.com/xv/), by way of
+[pxv](https://github.com/linsomniac/pxv).
+
+```sh
+jiv photo.jpg          # one picture
+jiv *.jpg ~/Photos     # several, and everything in a folder
+jiv                    # asks what to open
+```
+
+Press `?` for all keys, or right-click for the menu.
+
+## Installing
+
+Each [release](https://github.com/linsomniac/jiv/releases) has these files, for 64-bit Intel/AMD
+machines unless noted:
+
+**Ubuntu 22.04 and Debian 12, or newer:** the `.deb`.
+
+```sh
+sudo apt install ./jiv_*_amd64.deb
+```
+
+**macOS, Apple silicon or Intel:** the `macos-universal.tar.gz`. The program is not signed with an
+Apple developer account, so macOS blocks a downloaded copy until you clear the mark on it:
+
+```sh
+tar -xzf jiv-*-macos-universal.tar.gz
+xattr -d com.apple.quarantine jiv-*/jiv
+sudo cp jiv-*/jiv /usr/local/bin/
+```
+
+**Windows:** the `windows-x86_64.zip`. Unpack it and run `jiv.exe`; nothing needs installing. It is
+not signed either, so Windows may ask before the first start.
+
+**NixOS:** the repository is a flake, which builds from source:
+
+```sh
+nix run github:linsomniac/jiv -- photo.jpg       # try it
+nix profile install github:linsomniac/jiv        # keep it
+```
+
+To skip the compiling, first load the prebuilt `nixos-x86_64.nar.zst` of the same release, then
+name that release, for example `github:linsomniac/jiv/v0.1.0`:
+
+```sh
+zstd -dc jiv-*-nixos-x86_64.nar.zst | sudo nix-store --import
+```
+
+## Edits never cost quality
+
+jiv never edits pixels. It keeps a *recipe* (crop, size, rotation, colors) and always computes the
+result from the original file, both on screen and when saving:
+
+- Shrink to 10%, then double: you get a true 20%, not a blown-up 10%.
+- Crop a shrunken picture and enlarge it: the detail comes back from the original.
+- Drag a slider to black and back: nothing is lost.
+- Undo is unlimited, and edits are remembered per picture while you move through the list.
+
+When you overwrite a file, what was written becomes the new original.
+
+## The screen is not the picture
+
+Zooming and window size never affect what is saved. A 4K picture on a Full HD screen saves as 4K.
+To save what you see instead, tick **Match screen resolution** when saving (`Ctrl+M`).
+
+## Keys worth knowing
+
+| Key | |
+|---|---|
+| `Space` / `Backspace` | next / previous picture |
+| `V` | thumbnails: arrows and `Enter` |
+| `<` `>` `,` `.` | zoom by half, double, 10% |
+| `n` `m` `M` | 1:1, shrink to fit, fill the screen |
+| `r` | resize: type `50%`, `800x600`, `800` or `x600` |
+| `s` | start a selection; arrows move it, `Shift` resizes, `Ctrl` goes by 10 |
+| `c` `A` `U` | crop, autocrop, uncrop |
+| `t` `T` `h` `v` | rotate right, left; flip horizontally, vertically |
+| `e` `i` | color editor, image info |
+| `u` `Ctrl+R` `R` | undo, redo, back to the original |
+| `y` `p` | copy the result, paste an image |
+| `Ctrl+S` `q` | save, quit |
+
+On macOS, use `Cmd` for `Ctrl`.
+
+## Coming from pxv
+
+The keys are the same, except:
+
+- `u` undoes any edit, not just a crop. `U` takes back the crop but keeps later edits.
+- The arrow keys move the selection while there is one.
+- The color editor has no Apply button, because there is nothing to bake in.
+- "Grab" is gone. Paste a screenshot with `p` instead.
+
+## Files
+
+Reads and writes PNG, JPEG, TIFF, WebP, GIF, BMP, PPM/PGM, ICO, QOI and TGA. PBM is read only. WebP
+is written losslessly, and of an animation only the first frame is shown. 16-bit PNG and TIFF stay
+16-bit.
+
+Metadata such as camera and location is **removed** on saving unless you choose to keep it; color
+profiles are kept wherever the format has room for them.
+
+## Building
+
+```sh
+cargo build --release      # result: target/release/jiv
+nix run                    # NixOS, from a git checkout
+```
+
+To work on it under NixOS, use `nix develop`. Run `cargo test`, `cargo clippy --all-targets`
+and `cargo fmt` before committing.
+
+To release, set the version in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, push, and
+publish a GitHub release tagged `v` plus that version. The workflow attaches the files.
+
+## License
+
+[CC0 1.0](LICENSE): public domain, as far as the law allows.

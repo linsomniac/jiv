@@ -1,0 +1,195 @@
+# Builds every package on each push, so a release never meets a problem for the first time.
+# Publishing a GitHub release named v<version> attaches them to it.
+name: Packages
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege by default; only the upload job may write.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Named explicitly because only then does a failure inside a pipe count.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: read
+        name: Read the version, and check the tag against it
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = release ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag is $GITHUB_REF_NAME but Cargo.toml says $version" >&2
+            exit 1
+          fi
+
+  deb:
+    name: Build .deb
+    needs: version
+    runs-on: ubuntu-latest
+    # AIDEV-NOTE: The oldest system we support, because a program built against a newer glibc does
+    # not start on an older one. Keep it the oldest entry of deb-install below.
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: cargo install --locked cargo-deb
+      - run: cargo deb --locked --output dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  deb-install:
+    name: Install on ${{ matrix.image }}
+    needs: [version, deb]
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "debian:12", "debian:13"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb
+          path: dist
+      - run: apt-get update && apt-get install -y --no-install-recommends ./dist/*.deb
+      - run: test "$(jiv --version)" = "jiv $VERSION"
+      - name: Start it on a virtual screen
+        run: |
+          apt-get install -y --no-install-recommends xauth xvfb
+          sh packaging/starts.sh xvfb-run -a jiv
+
+  macos:
+    name: macOS
+    needs: version
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo build --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Join both processor types into one program
+        run: |
+          dir=jiv-$VERSION-macos-universal
+          mkdir -p "$dir" dist
+          lipo -create -output "$dir/jiv" target/{aarch64,x86_64}-apple-darwin/release/jiv
+          codesign --force --sign - "$dir/jiv"
+          lipo "$dir/jiv" -verify_arch arm64 x86_64
+          test "$("$dir/jiv" --version)" = "jiv $VERSION"
+          cp README.md LICENSE "$dir"
+          tar -czf "dist/$dir.tar.gz" "$dir"
+      - name: Start it
+        run: sh packaging/starts.sh "jiv-$VERSION-macos-universal/jiv"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # Otherwise it needs the Visual C++ runtime, which not every Windows has.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - run: cargo build --locked --release
+      # Only the version: these machines have no OpenGL driver to open a window with.
+      - run: test "$(target/release/jiv.exe --version | tr -d '\r')" = "jiv $VERSION"
+      - name: Pack
+        run: |
+          dir=jiv-$VERSION-windows-x86_64
+          mkdir -p "$dir" dist
+          cp target/release/jiv.exe README.md LICENSE "$dir"
+          7z a "dist/$dir.zip" "$dir"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  nixos:
+    name: NixOS
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - run: nix build --print-build-logs
+      - run: test "$(result/bin/jiv --version)" = "jiv $VERSION"
+      - name: Pack it with everything it needs
+        run: |
+          mkdir dist
+          nix-store --query --requisites ./result | xargs nix-store --export |
+            zstd -19 -T0 -o "dist/jiv-$VERSION-nixos-x86_64.nar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nixos
+          path: dist/*
+          if-no-files-found: error
+
+  upload:
+    name: Attach to the release
+    if: github.event_name == 'release'
+    needs: [deb, deb-install, macos, windows, nixos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          # There is no checkout here for gh to learn the repository from.
+          gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
