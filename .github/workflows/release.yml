@@ -1,5 +1,5 @@
 # Builds every package on each push, so a release never meets a problem for the first time.
-# Publishing a GitHub release named v<version> attaches them to it.
+# Publishing a GitHub release named v<version> attaches them to it and points Homebrew at it.
 name: Packages
 
 on:
@@ -116,6 +116,16 @@ jobs:
           tar -czf "dist/$dir.tar.gz" "$dir"
       - name: Start it
         run: sh packaging/starts.sh "jiv-$VERSION-macos-universal/jiv"
+      - name: Install it with Homebrew
+        run: |
+          brew tap-new --no-git local/try
+          formula=$(brew --repository local/try)/Formula/jiv.rb
+          cp Formula/jiv.rb "$formula"
+          archive=$PWD/dist/jiv-$VERSION-macos-universal.tar.gz
+          sh packaging/formula.sh "$formula" "$archive" "file://$archive"
+          brew install local/try/jiv
+          brew test local/try/jiv
+          test "$("$(brew --prefix)/bin/jiv" --version)" = "jiv $VERSION"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -193,3 +203,48 @@ jobs:
           (cd dist && sha256sum -- * > SHA256SUMS)
           # There is no checkout here for gh to learn the repository from.
           gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  homebrew:
+    name: Point Homebrew at the release
+    needs: [version, upload]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      # The formula is read from main, not from the tag. This job pushes, so it keeps the credentials.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: dist
+      - run: |
+          archive=jiv-$VERSION-macos-universal.tar.gz
+          sh packaging/formula.sh Formula/jiv.rb "dist/$archive" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$archive"
+          # Nothing to do when the job is run a second time.
+          if git diff --quiet Formula; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Point Homebrew at $VERSION" Formula/jiv.rb
+          git push
+
+  homebrew-install:
+    name: Install from Homebrew
+    needs: [version, homebrew]
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The same commands as in the README.
+      - run: |
+          brew tap linsomniac/jiv https://github.com/linsomniac/jiv
+          brew install linsomniac/jiv/jiv
+      - run: test "$(jiv --version)" = "jiv $VERSION"
+      - run: sh packaging/starts.sh jiv

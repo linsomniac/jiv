@@ -15,8 +15,17 @@ Press `?` for all keys, or right-click for the menu.
 
 ## Installing
 
-Each [release](https://github.com/linsomniac/jiv/releases) has these files, for 64-bit Intel/AMD
-machines unless noted:
+**macOS, Apple silicon or Intel:** with [Homebrew](https://brew.sh):
+
+```sh
+brew tap linsomniac/jiv https://github.com/linsomniac/jiv
+brew install linsomniac/jiv/jiv
+```
+
+`brew upgrade` then brings new releases.
+
+For the other systems, each [release](https://github.com/linsomniac/jiv/releases) has files for
+64-bit Intel/AMD machines.
 
 **Ubuntu 22.04 and Debian 12, or newer:** the `.deb`.
 
@@ -24,17 +33,8 @@ machines unless noted:
 sudo apt install ./jiv_*_amd64.deb
 ```
 
-**macOS, Apple silicon or Intel:** the `macos-universal.tar.gz`. The program is not signed with an
-Apple developer account, so macOS blocks a downloaded copy until you clear the mark on it:
-
-```sh
-tar -xzf jiv-*-macos-universal.tar.gz
-xattr -d com.apple.quarantine jiv-*/jiv
-sudo cp jiv-*/jiv /usr/local/bin/
-```
-
 **Windows:** the `windows-x86_64.zip`. Unpack it and run `jiv.exe`; nothing needs installing. It is
-not signed either, so Windows may ask before the first start.
+not signed, so Windows may ask before the first start.
 
 **NixOS:** the repository is a flake, which builds from source:
 
@@ -44,7 +44,7 @@ nix profile install github:linsomniac/jiv        # keep it
 ```
 
 To skip the compiling, first load the prebuilt `nixos-x86_64.nar.zst` of the same release, then
-name that release, for example `github:linsomniac/jiv/v0.1.0`:
+name that release, for example `github:linsomniac/jiv/v0.9.0`:
 
 ```sh
 zstd -dc jiv-*-nixos-x86_64.nar.zst | sudo nix-store --import
@@ -178,7 +178,8 @@ To work on it under NixOS, use `nix develop`. Run `cargo test`, `cargo clippy --
 and `cargo fmt` before committing.
 
 To release, set the version in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, push, and
-publish a GitHub release tagged `v` plus that version. The workflow attaches the files.
+publish a GitHub release tagged `v` plus that version. The workflow attaches the files and points
+Homebrew at them.
 
 ## License
 

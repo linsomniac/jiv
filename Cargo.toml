@@ -1,6 +1,6 @@
 [package]
 name = "jiv"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 description = "A keyboard-driven image viewer and non-destructive editor, in the spirit of xv"
 license = "CC0-1.0"
