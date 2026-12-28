@@ -150,22 +150,83 @@ impl Info {
     }
 }
 
-/// Changed fields, by position in `Field::ALL`. An empty text removes what the file has.
+/// AIDEV-NOTE: All that stays of a file that is made anonymous. This lists what is harmless and not
+/// what is telling, so that anything unknown goes. Nothing here may identify a person, a place, a
+/// moment or one particular camera; keep out serial numbers, dates and free text.
+const HARMLESS: [Tag; 30] = [
+    Tag::Make,
+    Tag::Model,
+    Tag::LensMake,
+    Tag::LensModel,
+    Tag::LensSpecification,
+    Tag::ExposureTime,
+    Tag::ShutterSpeedValue,
+    Tag::FNumber,
+    Tag::ApertureValue,
+    Tag::MaxApertureValue,
+    Tag::PhotographicSensitivity,
+    Tag::SensitivityType,
+    Tag::ExposureProgram,
+    Tag::ExposureMode,
+    Tag::ExposureBiasValue,
+    Tag::BrightnessValue,
+    Tag::MeteringMode,
+    Tag::LightSource,
+    Tag::WhiteBalance,
+    Tag::Flash,
+    Tag::FocalLength,
+    Tag::FocalLengthIn35mmFilm,
+    Tag::DigitalZoomRatio,
+    Tag::SceneCaptureType,
+    Tag::ExifVersion,
+    Tag::ColorSpace,
+    Tag::Gamma,
+    Tag::XResolution,
+    Tag::YResolution,
+    Tag::ResolutionUnit,
+];
+
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Changes([Option<String>; Field::ALL.len()]);
+pub struct Changes {
+    /// Changed fields, by position in `Field::ALL`. An empty text removes what the file has.
+    fields: [Option<String>; Field::ALL.len()],
+    /// Of the rest of the file, only what is `HARMLESS` stays.
+    anonymous: bool,
+}
 
 impl Changes {
     pub fn get(&self, field: Field) -> Option<&str> {
-        self.0[field as usize].as_deref()
+        self.fields[field as usize].as_deref()
     }
 
-    /// Takes a value from `tidy`. Going back to what the file says is not a change.
+    /// Takes a value from `tidy`. Going back to what the file says is not a change, unless that
+    /// would not stay by itself.
     pub fn set(&mut self, field: Field, value: String, original: &Info) {
-        self.0[field as usize] = (value != original.value(field)).then_some(value);
+        let changed = self.anonymous || value != original.value(field);
+        self.fields[field as usize] = changed.then_some(value);
+    }
+
+    /// Remove who, where, when and which very camera. What is typed afterwards is there on purpose.
+    pub fn anonymize(&mut self, original: &Info) {
+        for field in Field::ALL {
+            if field.tag().is_none_or(|tag| !HARMLESS.contains(&tag)) {
+                self.set(field, String::new(), original);
+            }
+        }
+        self.anonymous = true;
+    }
+
+    pub fn is_anonymous(&self) -> bool {
+        self.anonymous
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.iter().all(Option::is_none)
+        *self == Self::default()
+    }
+
+    /// Something was typed that is lost if the file does not get it.
+    pub fn adds_text(&self) -> bool {
+        self.fields.iter().flatten().any(|v| !v.is_empty())
     }
 
     /// What to suggest when saving: whoever changes metadata wants it in the file, but a location
@@ -173,6 +234,8 @@ impl Changes {
     pub fn suggest(&self) -> KeepMeta {
         match self.get(Field::Location) {
             _ if self.is_empty() => KeepMeta::Strip,
+            // Any location still there was typed later.
+            _ if self.anonymous => KeepMeta::All,
             None | Some("") => KeepMeta::WithoutLocation,
             Some(_) => KeepMeta::All,
         }
@@ -328,6 +391,9 @@ pub fn for_saving(raw: Option<&[u8]>, changes: &Changes, keep: KeepMeta, untouch
         if tag.context() == Context::Gps
             && (keep == KeepMeta::WithoutLocation || changes.get(Field::Location).is_some())
         {
+            return false;
+        }
+        if changes.anonymous && !HARMLESS.contains(&tag) {
             return false;
         }
         match changes.get(Field::Taken) {

@@ -96,6 +96,96 @@ fn removing_everything_leaves_no_metadata() {
     assert!(written(Some(b"junk"), &[(Field::Caption, "x")], KeepMeta::All).is_some());
 }
 
+/// A picture whose file says who took it, with which very camera, where and when.
+fn telling_exif() -> Vec<u8> {
+    use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
+    let info = exif::Reader::new().read_raw(sample_exif()).unwrap();
+    let field = |tag, value| Field { tag, ifd_num: In::PRIMARY, value };
+    let secret = |tag| field(tag, Value::Ascii(vec![b"SECRET".to_vec()]));
+    let mut fields: Vec<Field> = info.fields().cloned().collect();
+    fields.extend(
+        [
+            Tag::ImageDescription,
+            Tag::Artist,
+            Tag::Copyright,
+            Tag::Software,
+            Tag::CameraOwnerName,
+            Tag::BodySerialNumber,
+            Tag::LensSerialNumber,
+            Tag::ImageUniqueID,
+            Tag::RelatedSoundFile,
+            Tag::OffsetTimeOriginal,
+            Tag::GPSDateStamp,
+            Tag::GPSAreaInformation,
+            // HostComputer, which often is a name, and one nobody has heard of.
+            Tag(exif::Context::Tiff, 0x13c),
+            Tag(exif::Context::Exif, 0xfde8),
+        ]
+        .map(secret),
+    );
+    fields.push(field(Tag::MakerNote, Value::Undefined(b"SECRET".to_vec(), 0)));
+    fields.push(field(Tag::UserComment, Value::Undefined(b"ASCII\0\0\0SECRET".to_vec(), 0)));
+    fields.push(field(Tag::LensModel, Value::Ascii(vec![b"50 mm".to_vec()])));
+    fields.push(field(Tag::FNumber, Value::Rational(vec![Rational { num: 28, denom: 10 }])));
+    let mut w = Writer::new();
+    fields.iter().for_each(|f| w.push_field(f));
+    let mut out = std::io::Cursor::new(Vec::new());
+    w.write(&mut out, false).unwrap();
+    out.into_inner()
+}
+
+fn contains(raw: &[u8], text: &str) -> bool {
+    raw.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+#[test]
+fn anonymizing_leaves_only_how_the_picture_was_taken() {
+    let raw = telling_exif();
+    assert!(contains(&raw, "SECRET"));
+    let mut c = Changes::default();
+    c.anonymize(&Info::new(Some(&raw)));
+    // Safe whichever way it is saved.
+    for (keep, untouched) in
+        [(KeepMeta::All, false), (KeepMeta::All, true), (KeepMeta::WithoutLocation, false)]
+    {
+        let new = for_saving(Some(&raw), &c, keep, untouched).unwrap();
+        assert!(!contains(&new, "SECRET"));
+        assert!(!contains(&new, "2024") && !contains(&new, "2025"), "no date");
+        let exif = exif::Reader::new().read_raw(new.clone()).unwrap();
+        assert!(exif.fields().all(|f| f.tag.context() != exif::Context::Gps));
+        let info = Info::new(Some(&new));
+        let left = Field::ALL.map(|f| info.value(f)).into_iter().filter(|v| !v.is_empty());
+        assert_eq!(left.collect::<Vec<_>>(), ["Testo", "TestCam", "50 mm"]);
+        assert_eq!(info.exposure(), [("Aperture", "f/2.8".to_owned())]);
+        assert_eq!(has(&new, exif::Tag::Orientation), untouched);
+    }
+}
+
+#[test]
+fn anonymizing_also_drops_what_was_typed_before_but_not_after() {
+    let raw = telling_exif();
+    let info = Info::new(Some(&raw));
+    let mut c = Changes::default();
+    c.set(Field::Caption, "My house".into(), &info);
+    c.set(Field::Model, "FM2".into(), &info);
+    c.anonymize(&info);
+    assert_eq!((c.get(Field::Caption), c.get(Field::Model)), (Some(""), Some("FM2")));
+    // Even if it is what the file said all along.
+    c.set(Field::Artist, "SECRET".into(), &info);
+    let new = for_saving(Some(&raw), &c, KeepMeta::All, false).unwrap();
+    assert_eq!(Info::new(Some(&new)).value(Field::Artist), "SECRET");
+    assert_eq!(Info::new(Some(&new)).value(Field::Caption), "");
+}
+
+#[test]
+fn a_picture_without_metadata_can_be_anonymized() {
+    // The file may hold things jiv does not show, such as XMP, which saving gets rid of.
+    let mut c = Changes::default();
+    c.anonymize(&Info::new(None));
+    assert!(!c.is_empty());
+    assert_eq!(for_saving(None, &c, KeepMeta::All, false), None);
+}
+
 #[test]
 fn typing_the_old_value_again_is_no_change() {
     let raw = sample_exif();

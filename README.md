@@ -94,6 +94,10 @@ Metadata is **removed** on saving unless you keep it. If you changed some, the s
 keeping it, but without the location unless you typed that yourself. JPEG, PNG and WebP files can
 hold metadata.
 
+*Anonymize* in the info window removes who, where and when: names, captions, places, dates, serial
+numbers, and everything jiv does not know to be harmless. Camera, lens and exposure stay. It cannot
+change the file name, or what can be seen in the picture.
+
 A JPEG whose picture you did not change is saved without compressing it again, so a new caption
 costs no quality.
 

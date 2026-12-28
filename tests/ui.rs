@@ -734,6 +734,31 @@ fn a_caption_is_typed_undone_and_saved_without_asking_for_metadata() {
 }
 
 #[test]
+fn anonymizing_is_one_undo_step_and_survives_saving() {
+    let d = TempDir::new().unwrap();
+    let p = photo(&d);
+    let mut h = start(std::slice::from_ref(&p));
+    keys(&mut h, "i");
+    press(&mut h, "Anonymize");
+    assert_eq!(meta(&h, Field::Taken).as_deref(), Some(""));
+    assert_eq!(meta(&h, Field::Location).as_deref(), Some(""));
+    assert!(h.query_by_label_contains("Left out when you save").is_some(), "says what happens");
+    keys(&mut h, "u");
+    assert_eq!(meta(&h, Field::Taken), None);
+    assert!(h.query_by_label_contains("Left out when you save").is_none());
+    ctrl(&mut h, Key::Y);
+    ctrl(&mut h, Key::S);
+    // Nothing would be lost by removing the rest as well.
+    press(&mut h, "remove");
+    assert!(h.query_by_label_contains("will not be saved").is_none());
+    press(&mut h, "keep");
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Enter);
+    assert_eq!(info_of(&p, Field::Model), "TestCam");
+    assert_eq!((info_of(&p, Field::Taken), info_of(&p, Field::Location)), Default::default());
+}
+
+#[test]
 fn metadata_is_still_removed_when_none_of_it_was_changed() {
     let d = TempDir::new().unwrap();
     let mut h = start(&[photo(&d)]);

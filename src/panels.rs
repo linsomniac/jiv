@@ -64,8 +64,9 @@ pub struct SavePrompt {
     match_screen: bool,
     /// None if there is no metadata to keep.
     meta: Option<KeepMeta>,
-    /// Some of the metadata was changed.
-    meta_changed: bool,
+    /// Metadata was typed that could be lost.
+    meta_typed: bool,
+    anonymous: bool,
     /// Copy the compressed picture as it is. None if that is not possible.
     exact: Option<bool>,
     /// The existing file the user has been warned about.
@@ -86,7 +87,8 @@ impl SavePrompt {
             screen,
             match_screen: false,
             meta: has_meta.then(|| recipe.meta.suggest()),
-            meta_changed: !recipe.meta.is_empty(),
+            meta_typed: recipe.meta.adds_text(),
+            anonymous: recipe.meta.is_anonymous(),
             exact: exact.then_some(true),
             warned: None,
             error: None,
@@ -124,7 +126,7 @@ impl SavePrompt {
     fn meta_lost(&self) -> Option<&'static str> {
         let holds = save::format_of(&self.path()).is_some_and(save::holds_metadata);
         match self.meta {
-            _ if !self.meta_changed => None,
+            _ if !self.meta_typed => None,
             Some(KeepMeta::Strip) => Some("Your changes to the metadata will not be saved."),
             _ if !holds => Some("Only JPEG, PNG and WebP files can hold your changes to the metadata."),
             _ => None,
@@ -286,7 +288,7 @@ impl Jiv {
         }
         if let Some(meta) = &mut p.meta {
             ui.horizontal(|ui| {
-                ui.label("Metadata:");
+                ui.label(if p.anonymous { "Anonymized metadata:" } else { "Metadata:" });
                 ui.radio_value(meta, KeepMeta::Strip, "remove");
                 ui.radio_value(meta, KeepMeta::WithoutLocation, "keep, except location");
                 ui.radio_value(meta, KeepMeta::All, "keep");

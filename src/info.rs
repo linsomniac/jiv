@@ -3,10 +3,10 @@
 use crate::{
     app::Jiv,
     browser::file_name,
-    metadata::{Field, Info, tidy},
+    metadata::{Changes, Field, Info, KeepMeta, for_saving, tidy},
     style::{NAMES, card, facts, name},
 };
-use egui::{Grid, Id, ScrollArea, TextEdit, Ui, Vec2, vec2};
+use egui::{CollapsingHeader, Grid, Id, ScrollArea, TextEdit, Ui, Vec2, vec2};
 use std::path::PathBuf;
 
 pub(crate) const SIZE: Vec2 = vec2(crate::app::SIDE_WIDTH, 690.0);
@@ -76,15 +76,39 @@ impl Jiv {
                 Some(e) => ui.colored_label(ui.visuals().warn_fg_color, e),
                 None => ui.weak("Goes into the file when you save. u undoes."),
             };
+            ui.add_space(4.0);
+            let button = ui.button("Anonymize").on_hover_text(
+                "Removes who, where and when: names, captions, places, dates, serial numbers \
+                 and everything unknown. Camera, lens and exposure stay.",
+            );
+            if button.clicked() {
+                self.info.typing = None;
+                self.edit_merged("anonymize", |r| r.meta.anonymize(&info));
+                self.end_merged_edit();
+            }
+            if self.recipe().is_some_and(|r| r.meta.is_anonymous()) {
+                ui.weak(
+                    "Left out when you save: names, places, dates, serial numbers and everything \
+                     unknown. The file name and the picture itself stay as they are.",
+                );
+            }
         });
 
         let exposure = info.exposure();
         if !exposure.is_empty() {
             card(ui, "Exposure", |ui| facts(ui, "exposure", &exposure));
         }
-        let everything = info.everything();
+        let anonymous = self.recipe().map(|r| r.meta).filter(Changes::is_anonymous);
+        let (title, everything) = match anonymous {
+            Some(changes) => {
+                let left = for_saving(s.exif.as_deref(), &changes, KeepMeta::All, false);
+                ("What stays in the file", Info::new(left.as_deref()).everything())
+            }
+            None => ("Everything in the file", info.everything()),
+        };
         if !everything.is_empty() {
-            ui.collapsing(format!("Everything in the file ({})", everything.len()), |ui| {
+            let header = CollapsingHeader::new(format!("{title} ({})", everything.len()));
+            header.id_salt("everything in the file").show(ui, |ui| {
                 ScrollArea::vertical().max_height(300.0).show(ui, |ui| facts(ui, "everything", &everything));
             });
         }
