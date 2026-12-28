@@ -1,7 +1,7 @@
 //! Drives the real application with real input events, without a window.
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
-use egui_kittest::Harness;
-use jiv::{app::Jiv, commands::BINDINGS, geometry::PxRect};
+use egui_kittest::{Harness, kittest::Queryable};
+use jiv::{app::Jiv, commands::BINDINGS, geometry::PxRect, tone::Curve};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -359,4 +359,123 @@ fn a_slideshow_of_one_picture_does_not_start() {
     let mut h = start(&[picture(&d, "a.png", 40, 30)]);
     keys(&mut h, "s");
     assert!(!h.state().slideshow_running());
+}
+
+fn press(h: &mut H, label: &str) {
+    h.get_by_label(label).click();
+    settle(h);
+}
+fn click_at(h: &mut H, pos: egui::Pos2) {
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        let (button, modifiers) = (egui::PointerButton::Primary, Modifiers::NONE);
+        h.event(Event::PointerButton { pos, button, pressed, modifiers });
+        h.step();
+    }
+    settle(h);
+}
+fn hold(h: &mut H, pos: egui::Pos2, pressed: bool) {
+    h.hover_at(pos);
+    h.step();
+    let (button, modifiers) = (egui::PointerButton::Primary, Modifiers::NONE);
+    h.event(Event::PointerButton { pos, button, pressed, modifiers });
+    h.step();
+    h.step();
+}
+
+/// A dull, reddish picture with the color window open on one of its tabs.
+fn tone_tab(d: &TempDir, tab: &str) -> H {
+    let p = d.path().join("dull.png");
+    let color = |x: u32, _| image::Rgb([90 + (x / 16) as u8, 60 + (x / 16) as u8, 60 + (x / 16) as u8]);
+    image::RgbImage::from_fn(1600, 1200, color).save(&p).unwrap();
+    let mut h = start(&[p]);
+    keys(&mut h, "e");
+    press(&mut h, tab);
+    h
+}
+
+#[test]
+fn auto_levels_are_one_undo_step() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Levels");
+    press(&mut h, "Auto");
+    let levels = h.state().recipe().unwrap().adjust.tone.levels;
+    assert!((85..95).contains(&levels[1].in_black) && (185..192).contains(&levels[1].in_white), "{levels:?}");
+    assert!((55..65).contains(&levels[2].in_black), "{levels:?}");
+    keys(&mut h, "u");
+    assert!(h.state().recipe().unwrap().adjust.is_identity());
+}
+
+#[test]
+fn the_gray_eyedropper_takes_one_click_on_the_picture() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Levels");
+    press(&mut h, "Gray");
+    let on_picture = egui::pos2(790.0, 590.0);
+    click_at(&mut h, on_picture);
+    let gamma = h.state().recipe().unwrap().adjust.tone.levels.map(|l| l.gamma);
+    assert!(gamma[1] < 1.0 && gamma[2] > 1.0, "{gamma:?}");
+    keys(&mut h, "S");
+    click_at(&mut h, on_picture);
+    assert_eq!(h.state().selection(), None, "the next click is an ordinary one again");
+    assert_eq!(h.state().recipe().unwrap().adjust.tone.levels.map(|l| l.gamma), gamma);
+}
+
+#[test]
+fn holding_compare_shows_the_original_colors_without_changing_anything() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Curves");
+    press(&mut h, "Invert");
+    let recipe = h.state().recipe().unwrap();
+    assert_eq!(recipe.adjust.tone.curves[0], Curve::inverted());
+    let button = h.get_by_label("Hold to compare").rect().center();
+    hold(&mut h, button, true);
+    assert!(h.state().recipe_on_screen().unwrap().adjust.is_identity());
+    assert_eq!(h.state().recipe().unwrap(), recipe);
+    hold(&mut h, button, false);
+    assert_eq!(h.state().recipe_on_screen().unwrap(), recipe);
+}
+
+#[test]
+fn curve_points_are_made_with_the_mouse_and_moved_with_the_keyboard() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Curves");
+    let points = |h: &H| h.state().recipe().unwrap().adjust.tone.curves[0].points().to_vec();
+    let area = h.get_by_label("Curve").rect();
+    click_at(&mut h, area.lerp_inside(egui::vec2(0.5, 0.25)));
+    let [_, (x, y), _] = points(&h)[..] else { panic!("{:?}", points(&h)) };
+    assert!(x.abs_diff(128) < 3 && y.abs_diff(191) < 3, "{x} {y}");
+    key(&mut h, Key::ArrowUp);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    settle(&mut h);
+    assert_eq!(points(&h)[1], (x - 10, y + 1));
+    key(&mut h, Key::Delete);
+    assert_eq!(points(&h).len(), 2);
+    assert_eq!(name(&h), "dull.png");
+}
+
+#[test]
+fn level_markers_are_dragged_as_one_undo_step() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Levels");
+    let levels = |h: &H| h.state().recipe().unwrap().adjust.tone.levels[0];
+    let mut drag = |name: &str, from: f32, to: f32| {
+        let strip = h.get_by_label(name).rect();
+        let at = |v: f32| strip.lerp_inside(egui::vec2(v / 255.0, 0.9));
+        hold(&mut h, at(from), true);
+        for i in 1..=4 {
+            h.hover_at(at(from + (to - from) * i as f32 / 4.0));
+            h.step();
+        }
+        hold(&mut h, at(to), false);
+        settle(&mut h);
+        levels(&h)
+    };
+    assert_eq!(drag("Input levels", 2.0, 60.0).in_black, 60);
+    assert_eq!(drag("Input levels", 253.0, 180.0).in_white, 180);
+    let l = drag("Input levels", 120.0, 90.0);
+    assert!((l.mid() - 90.0).abs() < 1.0 && l.gamma > 1.0, "{l:?}");
+    assert_eq!(drag("Output levels", 254.0, 200.0).out_white, 200);
+    keys(&mut h, "uuuu");
+    assert!(h.state().recipe().unwrap().adjust.is_identity());
 }

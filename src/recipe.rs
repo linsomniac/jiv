@@ -2,7 +2,7 @@
 
 use crate::{adjust::Adjust, geometry::Geometry};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Recipe {
     pub geometry: Geometry,
     pub adjust: Adjust,
@@ -20,7 +20,7 @@ struct Step {
     recipe: Recipe,
 }
 
-/// Unlimited undo. A recipe is about a hundred bytes, so every step is simply kept.
+/// Unlimited undo. A recipe is at most a few kilobytes, so every step is simply kept.
 pub struct History {
     steps: Vec<Step>,
     at: usize,
@@ -31,7 +31,7 @@ pub struct History {
 impl History {
     pub fn new(size: (u32, u32)) -> Self {
         let recipe = Recipe::new(size);
-        let steps = vec![Step { label: String::new(), recipe }];
+        let steps = vec![Step { label: String::new(), recipe: recipe.clone() }];
         Self { steps, at: 0, saved: recipe, merging: false }
     }
 
@@ -42,7 +42,7 @@ impl History {
     /// Apply an edit as one undo step. False if it changed nothing.
     pub fn edit(&mut self, label: &str, f: impl FnOnce(&mut Recipe)) -> bool {
         self.merging = false;
-        let mut recipe = *self.current();
+        let mut recipe = self.current().clone();
         f(&mut recipe);
         if recipe == *self.current() {
             return false;
@@ -57,7 +57,7 @@ impl History {
     /// undo step, until `end_merge` or any other history call.
     pub fn edit_merged(&mut self, label: &str, f: impl FnOnce(&mut Recipe)) -> bool {
         if self.merging && self.steps[self.at].label == label {
-            let before = *self.current();
+            let before = self.current().clone();
             f(&mut self.steps[self.at].recipe);
             return *self.current() != before;
         }

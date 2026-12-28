@@ -58,7 +58,7 @@ fn dirty_means_different_from_what_was_saved() {
     assert!(!h.is_dirty());
     h.edit("rotate", |r| r.geometry.rotate_cw());
     assert!(h.is_dirty());
-    let saved = *h.current();
+    let saved = h.current().clone();
     h.mark_saved(saved);
     assert!(!h.is_dirty());
     h.undo();

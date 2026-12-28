@@ -1,17 +1,19 @@
 //! The application: which picture is shown, what the keys do, and the picture itself.
 
 use crate::{
+    adjust::Stage,
     autocrop,
     browser::{Browser, Choice, file_name},
     canvas::{self, Canvas},
     cli::{SHORTEST_INTERVAL, SLIDESHOW_INTERVAL},
+    colors::ColorsWindow,
     commands::{self, Cmd},
     files::{self, FileList},
     geometry::PxRect,
     loader::Loader,
     panels::{Prompt, ResizePrompt, SavePrompt},
     recipe::{History, Recipe},
-    render::{render, render_region},
+    render::{render, render_region, resample},
     save::{self, SaveOptions},
     source::Source,
     view::{self, Layout, MAX_ZOOM, MIN_ZOOM, View, Zoom, scaled},
@@ -114,6 +116,7 @@ pub struct Jiv {
     pub(crate) prompt: Option<Prompt>,
     pub(crate) prompt_in: ViewportId,
     pub(crate) colors_at: Option<Pos2>,
+    pub(crate) colors: ColorsWindow,
     pub(crate) info_at: Option<Pos2>,
     /// In the previous frame, which is what a key pressed now refers to.
     menu_open: bool,
@@ -152,6 +155,7 @@ impl Jiv {
             prompt: None,
             prompt_in: ViewportId::ROOT,
             colors_at: None,
+            colors: ColorsWindow::default(),
             info_at: None,
             menu_open: false,
             message: None,
@@ -169,7 +173,7 @@ impl Jiv {
     }
 
     pub fn recipe(&self) -> Option<Recipe> {
-        Some(*self.docs.get(self.shown_path()?)?.history.current())
+        Some(self.docs.get(self.shown_path()?)?.history.current().clone())
     }
 
     pub fn layout(&self) -> Option<Layout> {
@@ -354,8 +358,9 @@ impl Jiv {
         let (source, ctx) = (shown.source.clone(), self.ctx.clone());
         let (of, to) = (shown.path.clone(), save::resolve_path(&opts.path));
         let size = opts.size.unwrap_or(recipe.geometry.out);
+        let written = recipe.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(save::save(&source, &recipe, &opts));
+            let _ = tx.send(save::save(&source, &written, &opts));
             ctx.request_repaint();
         });
         self.message = None;
@@ -458,6 +463,14 @@ impl Jiv {
             return None;
         }
         render_region(&shown.source, &recipe, out, PxRect::new(x, y, 1, 1)).to_rgba8().first().copied()
+    }
+
+    /// The color of a pixel of the result on its way through the color adjustments.
+    pub(crate) fn color_entering(&self, stage: Stage, x: u32, y: u32) -> Option<[f32; 3]> {
+        let (shown, recipe) = (self.shown.as_ref()?, self.recipe()?);
+        let at = PxRect::new(x, y, 1, 1);
+        let [r, g, b, a] = resample(&shown.source, &recipe.geometry, recipe.geometry.out, at).px[0];
+        (a > 0.0).then(|| recipe.adjust.prepare().before(stage, [r, g, b]))
     }
 
     // -----------------------------------------------------------------------------------------
@@ -578,7 +591,11 @@ impl Jiv {
                 }
             }
             Cmd::Colors => {
-                self.colors_at = if self.colors_at.is_some() { None } else { Some(self.beside(0.0)) }
+                if self.colors_at.is_some() {
+                    self.close_colors();
+                } else {
+                    self.colors_at = Some(self.beside(0.0));
+                }
             }
             Cmd::Info => self.info_at = if self.info_at.is_some() { None } else { Some(self.beside(60.0)) },
             Cmd::Help => self.ask(Prompt::Help),
@@ -676,8 +693,8 @@ impl Jiv {
                 } else if self.selection.take().is_some() {
                 } else if fullscreen == Some(true) {
                     self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
-                } else {
-                    self.colors_at = None;
+                } else if self.colors.pick.take().is_none() {
+                    self.close_colors();
                     self.info_at = None;
                 }
                 return true;
@@ -719,7 +736,7 @@ impl Jiv {
         response.context_menu(|ui| chosen = crate::panels::menu(ui));
         self.menu_open = ui.ctx().any_popup_open();
 
-        let (Some(recipe), Some(shown)) = (self.recipe(), &self.shown) else {
+        let (Some(recipe), Some(shown)) = (self.recipe_on_screen(), &self.shown) else {
             let text = match (&self.error, self.files.current()) {
                 (Some(e), _) => e.clone(),
                 (None, Some(p)) => format!("Loading {}…", file_name(p)),
@@ -742,7 +759,14 @@ impl Jiv {
             let inside = x >= 0.0 && y >= 0.0 && x < f64::from(out.0) && y < f64::from(out.1);
             inside.then_some((x as u32, y as u32))
         });
-        self.drag_selection(ui, &response, &layout, out, f64::from(ppp), &to_px);
+        if self.colors.pick.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            if let (true, Some((x, y))) = (response.clicked(), self.pointer) {
+                self.pick_point(x, y);
+            }
+        } else {
+            self.drag_selection(ui, &response, &layout, out, f64::from(ppp), &to_px);
+        }
 
         let visible = layout.visible(self.area);
         let background = if self.dark { [0; 3] } else { [255; 3] };

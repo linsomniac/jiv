@@ -290,10 +290,11 @@ pub fn apply_adjust(mut buf: Buf, a: &Adjust, radii: Radii) -> Buf {
     if a.is_identity() {
         return buf;
     }
-    let colors_only = Adjust { sharpen: 0.0, blur: 0.0, ..*a };
+    let colors_only = Adjust { sharpen: 0.0, blur: 0.0, ..a.clone() };
     if !colors_only.is_identity() {
+        let colors = a.prepare();
         buf.px.par_iter_mut().for_each(|p| {
-            let [r, g, b] = a.color([p[0], p[1], p[2]]);
+            let [r, g, b] = colors.apply([p[0], p[1], p[2]]);
             *p = [r, g, b, p[3]];
         });
     }

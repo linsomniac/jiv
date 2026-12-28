@@ -67,7 +67,7 @@ impl Canvas {
             self.drawn = None;
         }
         let squares = scale >= SHOW_PIXELS_FROM;
-        let look = Look { adjust: recipe.adjust, background, region: visible.region, squares };
+        let look = Look { adjust: recipe.adjust.clone(), background, region: visible.region, squares };
         if let Some((l, texture)) = &self.drawn
             && *l == look
         {

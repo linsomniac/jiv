@@ -1,8 +1,9 @@
-//! Everything around the picture: prompts, the color editor, image info and the context menu.
+//! Everything around the picture: prompts, side windows, image info and the context menu.
 
 use crate::{
     app::{Jiv, SIDE_WIDTH},
     browser::file_name,
+    colors,
     commands::{self, BINDINGS, Cmd},
     metadata,
     render::render,
@@ -288,12 +289,12 @@ impl Jiv {
         };
         if let Some(at) = self.colors_at {
             let id = colors_id();
-            let builder = window("jiv: colors", at, vec2(SIDE_WIDTH, 370.0));
+            let builder = window("jiv: colors", at, colors::SIZE);
             let close = ctx.show_viewport_immediate(id, builder, |ui, class| {
                 self.side_window(ui, class, Self::colors_ui)
             });
             if close {
-                self.colors_at = None;
+                self.close_colors();
             }
         }
         if let Some(at) = self.info_at {
@@ -332,57 +333,6 @@ impl Jiv {
         });
         self.show_prompt(&ctx);
         close
-    }
-
-    fn colors_ui(&mut self, ui: &mut Ui) {
-        let Some(recipe) = self.recipe() else {
-            ui.label("No picture");
-            return;
-        };
-        ui.spacing_mut().slider_width = 170.0;
-        let mut a = recipe.adjust;
-        // Blur is kept in source pixels but set in pixels of the result, which is what one sees.
-        let scale = recipe.geometry.scale_at(recipe.geometry.out) as f32;
-        let mut blur = a.blur * scale;
-        let mut changed = None;
-        let mut released = false;
-        Grid::new("sliders").num_columns(2).show(ui, |ui| {
-            let mut row = |name: &'static str, slider: Slider<'_>| {
-                ui.label(name);
-                let r = ui.add(slider.clamping(egui::SliderClamping::Edits));
-                if r.changed() {
-                    changed = Some(name);
-                }
-                released |= r.drag_stopped() || r.lost_focus();
-                ui.end_row();
-            };
-            row("Brightness", Slider::new(&mut a.brightness, 0.0..=3.0));
-            row("Contrast", Slider::new(&mut a.contrast, 0.0..=3.0));
-            row("Gamma", Slider::new(&mut a.gamma, 0.1..=5.0).logarithmic(true));
-            row("Saturation", Slider::new(&mut a.saturation, 0.0..=3.0));
-            row("Hue", Slider::new(&mut a.hue, -180.0..=180.0).suffix("°").fixed_decimals(0));
-            row("Red", Slider::new(&mut a.red, 0.0..=2.0));
-            row("Green", Slider::new(&mut a.green, 0.0..=2.0));
-            row("Blue", Slider::new(&mut a.blue, 0.0..=2.0));
-            row("Sharpen", Slider::new(&mut a.sharpen, 0.0..=3.0));
-            row("Blur", Slider::new(&mut blur, 0.0..=10.0).fixed_decimals(1));
-        });
-        if changed == Some("Blur") {
-            a.blur = blur / scale;
-        }
-        if let Some(name) = changed {
-            self.edit_color(&name.to_lowercase(), |r| r.adjust = a);
-        }
-        if released {
-            self.end_color_edit();
-        }
-        ui.add_space(6.0);
-        if ui.button("Reset colors").clicked() {
-            self.edit_color("color reset", |r| r.adjust = Default::default());
-            self.end_color_edit();
-        }
-        ui.add_space(4.0);
-        ui.weak("Always computed from the original, so nothing is ever lost. u undoes.");
     }
 
     fn info_ui(&mut self, ui: &mut Ui) {

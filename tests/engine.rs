@@ -75,7 +75,7 @@ fn rotation_and_flips() {
 #[test]
 fn rotation_swaps_output_size_and_four_turns_are_nothing() {
     let mut r = Recipe::new((30, 20));
-    let start = r;
+    let start = r.clone();
     r.geometry.rotate_cw();
     assert_eq!(r.geometry.out, (20, 30));
     for _ in 0..3 {

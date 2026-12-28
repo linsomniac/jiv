@@ -63,7 +63,7 @@ pub fn resolve_path(path: &Path) -> PathBuf {
 
 /// Render and write. Returns remarks worth telling the user.
 pub fn save(src: &Source, recipe: &Recipe, opts: &SaveOptions) -> Result<Vec<String>, String> {
-    let mut recipe = *recipe;
+    let mut recipe = recipe.clone();
     if let Some((w, h)) = opts.size {
         recipe.geometry.resize(w, h);
     }

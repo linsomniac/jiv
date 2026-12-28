@@ -62,6 +62,17 @@ result from the original file, both on screen and when saving:
 
 When you overwrite a file, what was written becomes the new original.
 
+## Colors
+
+The color window (`e`) has a live histogram and three tabs:
+
+- **Sliders** for brightness, contrast, gamma, saturation, hue, balance, sharpening and blur.
+- **Levels** for all channels or each one, with automatic levels and eyedroppers for the black,
+  gray and white points.
+- **Curves** for all channels or each one. *Equalize* makes an ordinary curve you can then change.
+
+16-bit pictures keep their precision all the way through.
+
 ## The screen is not the picture
 
 Zooming and window size never affect what is saved. A 4K picture on a Full HD screen saves as 4K.
@@ -80,7 +91,7 @@ To save what you see instead, tick **Match screen resolution** when saving (`Ctr
 | `S` | start a selection; arrows move it, `Shift` resizes, `Ctrl` goes by 10 |
 | `c` `A` `U` | crop, autocrop, uncrop |
 | `t` `T` `h` `v` | rotate right, left; flip horizontally, vertically |
-| `e` `i` | color editor, image info |
+| `e` `i` | color window, image info |
 | `u` `Ctrl+R` `R` | undo, redo, back to the original |
 | `y` `p` | copy the result, paste an image |
 | `Ctrl+S` `q` | save, quit |
@@ -93,7 +104,7 @@ The keys of pxv 1.0.6 do the same here, except:
 
 - `U` takes back the crop but keeps later edits.
 - The arrow keys move the selection while there is one.
-- The color editor has no Apply button, because there is nothing to bake in.
+- The color window has no Apply button, because there is nothing to bake in.
 - "Grab" is gone. Paste a screenshot with `p` instead.
 
 ## Files
