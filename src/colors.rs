@@ -1,19 +1,21 @@
-//! The color window: histogram, sliders, levels and curves.
+//! The color window: histogram, basic controls, levels and curves. The other tabs are in
+//! `color_tab` and `looks_tab`.
 
 use crate::{
     adjust::{Adjust, Stage},
     app::{Jiv, Shown},
     geometry::Geometry,
+    grade::{COLORS, nearest},
     histogram::{Histogram, sample},
     recipe::Recipe,
     source::Source,
     tone::{ALL, Curve, Pick},
 };
 use egui::{
-    Color32, DragValue, EventFilter, Grid, Key, Mesh, Painter, Pos2, Rect, Response, Role, Sense, Shape,
-    Slider, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Button, Color32, DragValue, EventFilter, Grid, Key, Label, Mesh, Painter, Pos2, Rect, Response, Role,
+    Sense, Shape, Slider, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
-use std::sync::Arc;
+use std::{ops::RangeInclusive, sync::Arc};
 
 pub(crate) const SIZE: Vec2 = vec2(crate::app::SIDE_WIDTH, 635.0);
 const CHANNELS: [&str; 4] = ["RGB", "R", "G", "B"];
@@ -24,9 +26,11 @@ const GRAB: f32 = 9.0;
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tab {
     #[default]
-    Sliders,
+    Basic,
+    Color,
     Levels,
     Curves,
+    Looks,
 }
 
 /// Triangles that are dragged along a scale.
@@ -39,9 +43,20 @@ enum Marker {
     OutWhite,
 }
 
+/// What a click on the picture is waited for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Dropper {
+    Level(Pick),
+    Balance,
+    /// Choose one of the eight colors.
+    Color,
+}
+
 /// What the window remembers; the colors themselves are in the recipe.
 pub(crate) struct ColorsWindow {
     tab: Tab,
+    /// Index into `COLORS`.
+    pub color: usize,
     /// Index into `Tone`.
     channel: usize,
     /// Which histograms are drawn on top: brightness, red, green, blue.
@@ -53,8 +68,8 @@ pub(crate) struct ColorsWindow {
     dragging_point: bool,
     /// The picture is shown without its color changes for as long as a button is held.
     pub comparing: bool,
-    /// The next click on the picture picks this point.
-    pub pick: Option<Pick>,
+    /// The next click on the picture is for this.
+    pub pick: Option<Dropper>,
     samples: Option<(Arc<Source>, Geometry, Vec<[f32; 3]>)>,
     counted: Vec<(Adjust, Stage, Arc<Histogram>)>,
 }
@@ -63,6 +78,7 @@ impl Default for ColorsWindow {
     fn default() -> Self {
         Self {
             tab: Tab::default(),
+            color: 0,
             channel: ALL,
             drawn: [true, false, false, false],
             log: false,
@@ -73,6 +89,17 @@ impl Default for ColorsWindow {
             pick: None,
             samples: None,
             counted: Vec::new(),
+        }
+    }
+}
+
+impl Dropper {
+    /// Where its button is.
+    fn tab(self) -> Tab {
+        match self {
+            Self::Level(_) => Tab::Levels,
+            Self::Balance => Tab::Basic,
+            Self::Color => Tab::Color,
         }
     }
 }
@@ -126,14 +153,34 @@ impl Jiv {
         self.colors_at = None;
         self.colors.pick = None;
         self.colors.comparing = false;
+        self.looks.close();
     }
 
     /// Use the picture pixel that was clicked for the eyedropper that is waiting.
     pub(crate) fn pick_point(&mut self, x: u32, y: u32) {
-        let Some(pick) = self.colors.pick.take() else { return };
-        let Some(sample) = self.color_entering(Stage::ChannelLevels, x, y) else { return };
-        self.edit_merged("eyedropper", |r| r.adjust.tone.pick(pick, sample));
+        let Some(dropper) = self.colors.pick.take() else { return };
+        let stage = match dropper {
+            Dropper::Balance => Stage::Basic,
+            Dropper::Color => Stage::Grade,
+            Dropper::Level(_) => Stage::ChannelLevels,
+        };
+        let Some(sample) = self.color_entering(stage, x, y) else { return };
+        let mut works = true;
+        match dropper {
+            Dropper::Balance => self.edit_merged("eyedropper", |r| works = r.adjust.balance(sample)),
+            Dropper::Level(pick) => self.edit_merged("eyedropper", |r| r.adjust.tone.pick(pick, sample)),
+            Dropper::Color => match nearest(sample) {
+                Some(i) => {
+                    self.colors.color = i;
+                    self.say(COLORS[i].0);
+                }
+                None => self.say("This is gray. Pick something with a color"),
+            },
+        }
         self.end_merged_edit();
+        if !works {
+            self.say("Too dark to tell its tint. Pick something brighter");
+        }
     }
 
     pub(crate) fn colors_ui(&mut self, ui: &mut Ui) {
@@ -158,18 +205,27 @@ impl Jiv {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut w.tab, Tab::Sliders, "Sliders");
-            ui.selectable_value(&mut w.tab, Tab::Levels, "Levels");
-            ui.selectable_value(&mut w.tab, Tab::Curves, "Curves");
+            for (tab, name) in [
+                (Tab::Basic, "Basic"),
+                (Tab::Color, "Color"),
+                (Tab::Levels, "Levels"),
+                (Tab::Curves, "Curves"),
+                (Tab::Looks, "Looks"),
+            ] {
+                ui.selectable_value(&mut w.tab, tab, name);
+            }
         });
         ui.add_space(4.0);
         match w.tab {
-            Tab::Sliders => self.sliders_ui(ui, &recipe),
+            Tab::Basic => self.basic_ui(ui, &mut w, &recipe),
+            Tab::Color => self.color_ui(ui, &mut w, &recipe),
             Tab::Levels => self.levels_ui(ui, &mut w, &recipe),
             Tab::Curves => self.curves_ui(ui, &mut w, &recipe),
+            Tab::Looks => self.looks_ui(ui, &recipe),
         }
-        if w.tab != Tab::Levels {
-            w.pick = None;
+        w.pick = w.pick.filter(|p| p.tab() == w.tab);
+        if w.tab != Tab::Looks {
+            self.looks.close();
         }
         ui.separator();
         ui.weak("Always computed from the original, so nothing is ever lost. u undoes.");
@@ -192,44 +248,51 @@ impl Jiv {
         ui.weak(format!("Lost in the shadows {low:.1}%, in the highlights {high:.1}%"));
     }
 
-    fn sliders_ui(&mut self, ui: &mut Ui, recipe: &Recipe) {
-        ui.spacing_mut().slider_width = 170.0;
+    fn basic_ui(&mut self, ui: &mut Ui, w: &mut ColorsWindow, recipe: &Recipe) {
+        let Some(shown) = &self.shown else { return };
+        let source = w.histogram(shown, &recipe.geometry, &recipe.adjust, Stage::Basic);
+        ui.horizontal(|ui| {
+            if ui.button("Auto").on_hover_text("A good start for exposure and contrast").clicked() {
+                self.edit_merged("auto", |r| r.adjust.auto(&source));
+                self.end_merged_edit();
+            }
+            let hint = "Then click something in the picture that should be gray or white";
+            dropper(ui, &mut w.pick, Dropper::Balance, "Pick a neutral spot", hint);
+        });
+
         let mut a = recipe.adjust.clone();
         // Blur is kept in source pixels but set in pixels of the result, which is what one sees.
         let scale = recipe.geometry.scale_at(recipe.geometry.out) as f32;
         let mut blur = a.blur * scale;
-        let mut changed = None;
-        let mut released = false;
-        Grid::new("sliders").num_columns(2).show(ui, |ui| {
-            let mut row = |name: &'static str, slider: Slider<'_>| {
-                ui.label(name);
-                let r = ui.add(slider.clamping(egui::SliderClamping::Edits));
-                if r.changed() {
-                    changed = Some(name);
-                }
-                released |= r.drag_stopped() || r.lost_focus();
-                ui.end_row();
-            };
-            row("Brightness", Slider::new(&mut a.brightness, 0.0..=3.0));
-            row("Contrast", Slider::new(&mut a.contrast, 0.0..=3.0));
-            row("Gamma", Slider::new(&mut a.gamma, 0.1..=5.0).logarithmic(true));
-            row("Saturation", Slider::new(&mut a.saturation, 0.0..=3.0));
-            row("Hue", Slider::new(&mut a.hue, -180.0..=180.0).suffix("°").fixed_decimals(0));
-            row("Red", Slider::new(&mut a.red, 0.0..=2.0));
-            row("Green", Slider::new(&mut a.green, 0.0..=2.0));
-            row("Blue", Slider::new(&mut a.blue, 0.0..=2.0));
-            row("Sharpen", Slider::new(&mut a.sharpen, 0.0..=3.0));
-            row("Blur", Slider::new(&mut blur, 0.0..=10.0).fixed_decimals(1));
+        let full = -100.0..=100.0;
+        let edited = sliders(ui, "basic", |row| {
+            row.slider("Exposure", &mut a.exposure, -4.0..=4.0, 2);
+            row.slider("Contrast", &mut a.contrast, full.clone(), 0);
+            row.slider("Highlights", &mut a.highlights, full.clone(), 0);
+            row.slider("Shadows", &mut a.shadows, full.clone(), 0);
+            row.gap();
+            row.slider("Warmth", &mut a.warmth, full.clone(), 0);
+            row.slider("Tint", &mut a.tint, full.clone(), 0);
+            row.slider("Vibrance", &mut a.vibrance, full.clone(), 0);
+            row.slider("Saturation", &mut a.saturation, full.clone(), 0);
+            row.slider("Hue", &mut a.hue, -180.0..=180.0, 0);
+            row.gap();
+            row.slider("Sharpen", &mut a.sharpen, 0.0..=3.0, 2);
+            row.slider("Blur", &mut blur, 0.0..=10.0, 1);
         });
-        if changed == Some("Blur") {
+        if edited.changed == Some("Blur") {
             a.blur = blur / scale;
         }
-        if let Some(name) = changed {
+        if let Some(name) = edited.changed {
             self.edit_merged(&name.to_lowercase(), |r| r.adjust = a);
         }
-        if released {
+        if edited.released {
             self.end_merged_edit();
         }
+        ui.weak(match w.pick {
+            Some(_) => "Now click something in the picture that should be gray or white.",
+            None => "Lowering Highlights brings back what Exposure made too bright.",
+        });
     }
 
     fn levels_ui(&mut self, ui: &mut Ui, w: &mut ColorsWindow, recipe: &Recipe) {
@@ -320,10 +383,8 @@ impl Jiv {
         ui.horizontal(|ui| {
             ui.label("Pick:");
             for (pick, name) in [(Pick::Black, "Black"), (Pick::Gray, "Gray"), (Pick::White, "White")] {
-                let on = w.pick == Some(pick);
-                if ui.selectable_label(on, name).on_hover_text("Then click it in the picture").clicked() {
-                    w.pick = (!on).then_some(pick);
-                }
+                let hint = "Then click it in the picture";
+                dropper(ui, &mut w.pick, Dropper::Level(pick), name, hint);
             }
         });
         let hint = "Click something in the picture that should be black, white, or without a tint.";
@@ -375,6 +436,72 @@ impl Jiv {
         if released {
             self.end_merged_edit();
         }
+    }
+}
+
+/// Sliders below each other, with their names in front.
+pub(crate) struct Sliders<'a> {
+    ui: &'a mut Ui,
+    edited: Edited,
+}
+
+#[derive(Default)]
+pub(crate) struct Edited {
+    /// The one that was moved.
+    pub changed: Option<&'static str>,
+    /// A change is complete.
+    pub released: bool,
+}
+
+pub(crate) fn sliders(ui: &mut Ui, id: &str, rows: impl FnOnce(&mut Sliders)) -> Edited {
+    ui.spacing_mut().slider_width = 170.0;
+    let grid = Grid::new(id).num_columns(2).min_col_width(72.0).min_row_height(0.0);
+    let show = |ui: &mut Ui| {
+        let mut all = Sliders { ui, edited: Edited::default() };
+        rows(&mut all);
+        all.edited
+    };
+    grid.show(ui, show).inner
+}
+
+impl Sliders<'_> {
+    pub fn gap(&mut self) {
+        self.ui.allocate_space(vec2(1.0, 4.0));
+        self.ui.end_row();
+    }
+
+    pub fn slider(
+        &mut self,
+        name: &'static str,
+        value: &mut f32,
+        range: RangeInclusive<f32>,
+        decimals: usize,
+    ) {
+        let reset = resettable(self.ui, name);
+        let slider = Slider::new(value, range).step_by(0.1f64.powi(decimals as i32));
+        let r = self.ui.add(slider.fixed_decimals(decimals).clamping(egui::SliderClamping::Edits));
+        if reset {
+            *value = 0.0;
+        }
+        if r.changed() || reset {
+            self.edited.changed = Some(name);
+        }
+        self.edited.released |= r.drag_stopped() || r.lost_focus() || reset;
+        self.ui.end_row();
+    }
+}
+
+/// The name of a control. True when it was double-clicked.
+pub(crate) fn resettable(ui: &mut Ui, name: &str) -> bool {
+    let label = Label::new(name).selectable(false).sense(Sense::click());
+    ui.add(label).on_hover_text("Double-click to reset").double_clicked()
+}
+
+/// A button that waits for a click on the picture.
+pub(crate) fn dropper(ui: &mut Ui, waiting: &mut Option<Dropper>, this: Dropper, name: &str, hint: &str) {
+    let on = *waiting == Some(this);
+    if ui.add(Button::new(name).selected(on)).on_hover_text(hint).clicked() {
+        *waiting = (!on).then_some(this);
     }
 }
 

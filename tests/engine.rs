@@ -170,7 +170,7 @@ fn a_visible_region_matches_the_same_part_of_the_full_render() {
     r.geometry.resize(150, 210);
     r.adjust.blur = 4.0;
     r.adjust.sharpen = 1.0;
-    r.adjust.contrast = 1.3;
+    r.adjust.contrast = 30.0;
     let full = render(&src, &r).to_rgba8();
     let part = render_region(&src, &r, (150, 210), PxRect::new(30, 40, 50, 60)).to_rgba8();
     let expect: Vec<_> =

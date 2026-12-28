@@ -3,6 +3,7 @@
 use crate::{
     adjust::Adjust,
     geometry::{Geometry, PxRect},
+    light::{decode_exactly, encode},
     recipe::Recipe,
     shapes,
     source::{Pixels, Source},
@@ -107,12 +108,7 @@ static LINEAR8: LazyLock<Vec<f32>> = LazyLock::new(|| linear_table(256));
 static LINEAR16: LazyLock<Vec<f32>> = LazyLock::new(|| linear_table(65536));
 
 fn linear_table(n: usize) -> Vec<f32> {
-    let decode = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-    (0..n).map(|i| decode(i as f64 / (n - 1) as f64) as f32).collect()
-}
-
-fn encode_srgb(v: f32) -> f32 {
-    if v <= 0.003_130_8 { v.max(0.0) * 12.92 } else { 1.055 * v.min(1.0).powf(1.0 / 2.4) - 0.055 }
+    (0..n).map(|i| decode_exactly(i as f64 / (n - 1) as f64) as f32).collect()
 }
 
 /// Which source pixels make up each output pixel along one axis.
@@ -249,7 +245,7 @@ fn scale(
                 let un = if a > 1e-5 { 1.0 / a } else { 0.0 };
                 *o = [0, 1, 2, 3].map(|c| match c {
                     3 => a,
-                    _ if linear => encode_srgb(o[c] * un),
+                    _ if linear => encode((o[c] * un).clamp(0.0, 1.0)),
                     _ => (o[c] * un).clamp(0.0, 1.0),
                 });
             }

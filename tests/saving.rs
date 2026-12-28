@@ -47,9 +47,9 @@ fn adjustments_reach_transparent_saves() {
     let p = d.path().join("x.png");
     let src = Source::from_rgba8(1, 1, vec![[50, 50, 50, 128]]);
     let mut r = Recipe::new((1, 1));
-    r.adjust.brightness = 2.0;
+    r.adjust.exposure = 1.0;
     save(&src, &r, &SaveOptions::new(&p)).unwrap();
-    assert_eq!(px8(&Source::load(&p).unwrap())[0], [100, 100, 100, 128]);
+    assert_eq!(px8(&Source::load(&p).unwrap())[0], [71, 71, 71, 128]);
 }
 
 #[test]

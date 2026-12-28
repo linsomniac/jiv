@@ -31,14 +31,26 @@ impl Levels {
         f32::from(self.in_white.saturating_sub(self.in_black).max(1))
     }
 
-    /// Position between the black and white points, 0..1.
+    /// Position between the black point, 0, and the white point, 1.
     fn between(&self, v: f32) -> f32 {
-        ((v * 255.0 - f32::from(self.in_black)) / self.span()).clamp(0.0, 1.0)
+        (v * 255.0 - f32::from(self.in_black)) / self.span()
     }
 
+    /// AIDEV-NOTE: What lies beyond the white or black point goes on beyond 1 or 0, where a later
+    /// curve can bring it back. A changed output, however, is a limit somebody asked for.
     pub fn apply(&self, v: f32) -> f32 {
         let (from, to) = (f32::from(self.out_black), f32::from(self.out_white));
-        (from + self.between(v).powf(1.0 / self.gamma) * (to - from)) / 255.0
+        let mut t = self.between(v);
+        if self.out_black != 0 {
+            t = t.max(0.0);
+        }
+        if self.out_white != 255 {
+            t = t.min(1.0);
+        }
+        if t > 0.0 {
+            t = t.powf(1.0 / self.gamma);
+        }
+        (from + t * (to - from)) / 255.0
     }
 
     /// The input, 0..255, that comes out halfway. This is how gamma is shown and dragged.
@@ -67,6 +79,13 @@ impl Default for Curve {
 impl Curve {
     pub fn inverted() -> Self {
         Self { points: vec![(0, 255), (255, 0)] }
+    }
+
+    /// None if they are not in order, or do not reach from 0 to 255.
+    pub fn from_points(points: Vec<(u8, u8)>) -> Option<Self> {
+        let ends = points.first()?.0 == 0 && points.last()?.0 == 255;
+        let ascending = points.windows(2).all(|p| p[0].0 < p[1].0);
+        (ends && ascending && points.len() <= MAX_POINTS).then_some(Self { points })
     }
 
     pub fn points(&self) -> &[(u8, u8)] {
@@ -133,17 +152,23 @@ pub struct Spline {
 }
 
 impl Spline {
+    /// Beyond its ends the curve goes on straight.
     pub fn at(&self, x: f32) -> f32 {
+        let ([x0, y0, m0], [x1, y1, m1]) = (self.points[0], self.points[self.points.len() - 1]);
+        if x < x0 {
+            return y0 + (x - x0) * m0;
+        } else if x > x1 {
+            return y1 + (x - x1) * m1;
+        }
         let i = self.points.partition_point(|p| p[0] < x).clamp(1, self.points.len() - 1);
         let ([x0, y0, m0], [x1, y1, m1]) = (self.points[i - 1], self.points[i]);
         let h = x1 - x0;
-        let t = ((x - x0) / h).clamp(0.0, 1.0);
+        let t = (x - x0) / h;
         let (t2, t3) = (t * t, t * t * t);
-        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+        (2.0 * t3 - 3.0 * t2 + 1.0) * y0
             + (t3 - 2.0 * t2 + t) * h * m0
             + (3.0 * t2 - 2.0 * t3) * y1
-            + (t3 - t2) * h * m1;
-        y.clamp(0.0, 1.0)
+            + (t3 - t2) * h * m1
     }
 }
 
@@ -197,7 +222,7 @@ impl Tone {
     /// Set the channels' own levels so that `sample`, a color as it enters them, comes out black,
     /// white, or without a tint.
     pub fn pick(&mut self, pick: Pick, sample: [f32; 3]) {
-        let level = sample.map(|v| (v * 255.0).round() as u8);
+        let level = sample.map(|v| (v * 255.0).round() as u8); // limits to 0..255
         let channels = &mut self.levels[1..];
         match pick {
             Pick::Black => {

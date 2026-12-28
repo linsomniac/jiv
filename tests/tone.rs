@@ -166,11 +166,11 @@ fn picking_black_and_white_points() {
 
 #[test]
 fn the_histogram_shows_what_enters_each_step() {
-    let mut a = Adjust { brightness: 0.5, ..Adjust::default() };
+    let mut a = Adjust { exposure: -1.0, ..Adjust::default() };
     a.tone.levels[ALL] = Levels { out_black: 200, out_white: 200, ..Levels::default() };
     let px = [[100, 100, 100]; 7];
     let top = |s: Stage| hist(&px, &a, s).rgb[0].iter().position(|&n| n == 7);
-    assert_eq!(top(Stage::Levels), Some(50));
+    assert_eq!(top(Stage::Levels), Some(71));
     assert_eq!(top(Stage::ChannelLevels), Some(200));
     assert_eq!(top(Stage::Done), Some(200));
 }

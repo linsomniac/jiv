@@ -8,7 +8,7 @@ use crate::{
 };
 use egui::{RichText, TextureHandle, Ui, Vec2, vec2};
 
-pub(crate) const SIZE: Vec2 = vec2(1040.0, 730.0);
+pub(crate) const SIZE: Vec2 = vec2(1040.0, 780.0);
 const NARROWEST_COLUMN: f32 = 290.0;
 
 #[derive(Default)]

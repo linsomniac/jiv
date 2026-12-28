@@ -41,6 +41,8 @@ pub enum Cmd {
     FlipHorizontal,
     FlipVertical,
     Colors,
+    CopyColors,
+    PasteColors,
     Draw,
     /// Choose a drawing tool, and start drawing if necessary.
     Tool(Tool),
@@ -123,6 +125,8 @@ pub const GROUPS: &[(&str, &[Binding])] = &[
             bind(Cmd::FlipHorizontal, "Flip horizontally", &[Char('h')]),
             bind(Cmd::FlipVertical, "Flip vertically", &[Char('v')]),
             bind(Cmd::Colors, "Color editor", &[Char('e')]),
+            bind(Cmd::CopyColors, "Copy the colors", &[Char('Y')]),
+            bind(Cmd::PasteColors, "Use the copied colors", &[Char('P')]),
         ],
     ),
     (

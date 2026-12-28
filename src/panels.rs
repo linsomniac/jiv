@@ -488,7 +488,21 @@ pub fn menu(ui: &mut Ui) -> Option<Cmd> {
     ui.separator();
     items(ui, &[Crop, Autocrop, Resize, Colors, Draw, Undo]);
     ui.menu_button("More edits", |ui| {
-        items(ui, &[RotateRight, RotateLeft, FlipHorizontal, FlipVertical, Select, Uncrop, Redo, Reset]);
+        items(
+            ui,
+            &[
+                RotateRight,
+                RotateLeft,
+                FlipHorizontal,
+                FlipVertical,
+                Select,
+                Uncrop,
+                CopyColors,
+                PasteColors,
+                Redo,
+                Reset,
+            ],
+        );
     });
     ui.separator();
     ui.menu_button("View", |ui| {

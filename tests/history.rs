@@ -40,16 +40,16 @@ fn an_edit_that_changes_nothing_is_not_a_step() {
 fn one_slider_drag_is_one_undo_step() {
     let mut h = History::new((9, 9));
     for i in 1..=20 {
-        h.edit_merged("gamma", |r| r.adjust.gamma = 1.0 + i as f32 / 10.0);
+        h.edit_merged("contrast", |r| r.adjust.contrast = i as f32);
     }
     h.end_merge();
-    h.edit_merged("gamma", |r| r.adjust.gamma = 0.5);
+    h.edit_merged("contrast", |r| r.adjust.contrast = -5.0);
     h.edit_merged("blur", |r| r.adjust.blur = 1.0);
     h.undo();
     h.undo();
-    assert_eq!(h.current().adjust.gamma, 3.0);
+    assert_eq!(h.current().adjust.contrast, 20.0);
     h.undo();
-    assert_eq!(h.current().adjust.gamma, 1.0);
+    assert_eq!(h.current().adjust.contrast, 0.0);
 }
 
 #[test]

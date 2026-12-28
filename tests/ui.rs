@@ -432,6 +432,45 @@ fn the_gray_eyedropper_takes_one_click_on_the_picture() {
 }
 
 #[test]
+fn auto_light_is_one_undo_step_and_keeps_the_colors() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Basic");
+    press(&mut h, "Auto");
+    let a = h.state().recipe().unwrap().adjust;
+    assert!(!a.is_identity() && (a.warmth, a.saturation) == (0.0, 0.0), "{a:?}");
+    keys(&mut h, "u");
+    assert!(h.state().recipe().unwrap().adjust.is_identity());
+}
+
+#[test]
+fn white_balance_is_picked_from_the_picture() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Basic");
+    press(&mut h, "Pick a neutral spot");
+    click_at(&mut h, egui::pos2(790.0, 590.0));
+    let a = h.state().recipe().unwrap().adjust;
+    assert!(a.warmth < -5.0 && a.tone == Default::default(), "the picture is too red: {a:?}");
+    keys(&mut h, "u");
+    assert!(h.state().recipe().unwrap().adjust.is_identity());
+}
+
+#[test]
+fn a_double_click_on_its_name_resets_a_slider() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Basic");
+    let warmth = |h: &H| h.state().recipe().unwrap().adjust.warmth;
+    let label = h.get_by_label("Warmth").rect().center();
+    // The slider is right of its name.
+    click_at(&mut h, label + egui::vec2(200.0, 0.0));
+    assert!(warmth(&h) != 0.0);
+    // Long enough not to count as part of the double click.
+    h.run_steps(30);
+    click_at(&mut h, label);
+    click_at(&mut h, label);
+    assert_eq!(warmth(&h), 0.0);
+}
+
+#[test]
 fn holding_compare_shows_the_original_colors_without_changing_anything() {
     let d = TempDir::new().unwrap();
     let mut h = tone_tab(&d, "Curves");
@@ -464,30 +503,190 @@ fn curve_points_are_made_with_the_mouse_and_moved_with_the_keyboard() {
     assert_eq!(name(&h), "dull.png");
 }
 
+/// Press, move there in steps, release.
+fn drag(h: &mut H, from: egui::Pos2, to: egui::Pos2) {
+    hold(h, from, true);
+    for i in 1..=4 {
+        h.hover_at(from.lerp(to, i as f32 / 4.0));
+        h.step();
+    }
+    hold(h, to, false);
+    settle(h);
+}
+
+#[test]
+fn a_wheel_is_dragged_as_one_undo_step_and_moved_with_the_keyboard() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Color");
+    let tint = |h: &H| h.state().recipe().unwrap().adjust.grade.wheels[0].tint;
+    let wheel = h.get_by_label("Shadows wheel").rect();
+    drag(&mut h, wheel.center(), wheel.lerp_inside(egui::vec2(0.75, 0.5)));
+    let [x, y] = tint(&h);
+    assert!((0.4..0.65).contains(&x) && y.abs() < 0.03, "{x} {y}");
+    key(&mut h, Key::ArrowUp);
+    assert!((tint(&h)[1] - y - 0.01).abs() < 1e-4);
+    assert_eq!(name(&h), "dull.png");
+    keys(&mut h, "uu");
+    assert!(h.state().recipe().unwrap().adjust.is_identity());
+    // Beyond the rim it stays on the rim.
+    drag(&mut h, wheel.center(), wheel.left_top() - egui::vec2(20.0, 20.0));
+    let [x, y] = tint(&h);
+    assert!((x.hypot(y) - 1.0).abs() < 1e-3 && x < -0.6 && y > 0.6, "{x} {y}");
+}
+
+#[test]
+fn a_double_click_on_its_name_resets_a_wheel() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Color");
+    let wheel = h.get_by_label("Highlights wheel").rect();
+    click_at(&mut h, wheel.lerp_inside(egui::vec2(0.3, 0.3)));
+    let slider = h.get_by_label("Highlights brightness").rect();
+    click_at(&mut h, slider.lerp_inside(egui::vec2(0.8, 0.5)));
+    let is = |h: &H| h.state().recipe().unwrap().adjust.grade.wheels[2];
+    assert!(is(&h).brightness > 30.0 && is(&h).tint != [0.0; 2], "{:?}", is(&h));
+    h.run_steps(30);
+    let label = h.get_by_label("Highlights").rect().center();
+    click_at(&mut h, label);
+    click_at(&mut h, label);
+    assert!(h.state().recipe().unwrap().adjust.is_identity());
+}
+
+#[test]
+fn one_of_eight_colors_is_chosen_by_its_button_or_in_the_picture() {
+    let d = TempDir::new().unwrap();
+    let mut h = tone_tab(&d, "Color");
+    let changed = |h: &H| {
+        let colors = h.state().recipe().unwrap().adjust.grade.colors;
+        (0..8).filter(|&i| colors[i] != Default::default()).collect::<Vec<_>>()
+    };
+    let more = |h: &mut H| {
+        let label = h.get_by_label("Saturation").rect().center();
+        click_at(h, label + egui::vec2(220.0, 0.0));
+    };
+    press(&mut h, "Blue");
+    more(&mut h);
+    assert_eq!(changed(&h), [5]);
+    keys(&mut h, "u");
+    // The picture is reddish all over.
+    press(&mut h, "Pick from the picture");
+    click_at(&mut h, egui::pos2(790.0, 590.0));
+    assert_eq!(changed(&h), [], "picking alone changes nothing");
+    more(&mut h);
+    assert_eq!(changed(&h), [0]);
+}
+
 #[test]
 fn level_markers_are_dragged_as_one_undo_step() {
     let d = TempDir::new().unwrap();
     let mut h = tone_tab(&d, "Levels");
     let levels = |h: &H| h.state().recipe().unwrap().adjust.tone.levels[0];
-    let mut drag = |name: &str, from: f32, to: f32| {
+    let mut slide = |name: &str, from: f32, to: f32| {
         let strip = h.get_by_label(name).rect();
         let at = |v: f32| strip.lerp_inside(egui::vec2(v / 255.0, 0.9));
-        hold(&mut h, at(from), true);
-        for i in 1..=4 {
-            h.hover_at(at(from + (to - from) * i as f32 / 4.0));
-            h.step();
-        }
-        hold(&mut h, at(to), false);
-        settle(&mut h);
+        drag(&mut h, at(from), at(to));
         levels(&h)
     };
-    assert_eq!(drag("Input levels", 2.0, 60.0).in_black, 60);
-    assert_eq!(drag("Input levels", 253.0, 180.0).in_white, 180);
-    let l = drag("Input levels", 120.0, 90.0);
+    assert_eq!(slide("Input levels", 2.0, 60.0).in_black, 60);
+    assert_eq!(slide("Input levels", 253.0, 180.0).in_white, 180);
+    let l = slide("Input levels", 120.0, 90.0);
     assert!((l.mid() - 90.0).abs() < 1.0 && l.gamma > 1.0, "{l:?}");
-    assert_eq!(drag("Output levels", 254.0, 200.0).out_white, 200);
+    assert_eq!(slide("Output levels", 254.0, 200.0).out_white, 200);
     keys(&mut h, "uuuu");
     assert!(h.state().recipe().unwrap().adjust.is_identity());
+}
+
+fn adjust(h: &H) -> jiv::adjust::Adjust {
+    h.state().recipe().unwrap().adjust
+}
+
+#[test]
+fn colors_are_copied_from_one_picture_to_another() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30), picture(&d, "b.png", 50, 20)]);
+    keys(&mut h, "Y");
+    keys(&mut h, "P");
+    assert!(adjust(&h).is_identity(), "there was nothing to copy");
+    keys(&mut h, "e");
+    press(&mut h, "Basic");
+    press(&mut h, "Auto");
+    let a = adjust(&h);
+    assert!(!a.is_identity());
+    keys(&mut h, "Yt");
+    key(&mut h, Key::Space);
+    assert!(name(&h) == "b.png" && adjust(&h).is_identity());
+    keys(&mut h, "P");
+    assert_eq!(adjust(&h), a);
+    assert_eq!(out(&h), (50, 20), "only the colors, not the rotation");
+    // A picture without changes does not take the place of what was copied.
+    keys(&mut h, "uYP");
+    assert_eq!(adjust(&h), a);
+    keys(&mut h, "u");
+    assert!(adjust(&h).is_identity());
+}
+
+/// The Looks tab, with looks kept in a folder of the test's own.
+fn looks_tab(d: &TempDir) -> (H, PathBuf) {
+    let mut h = tone_tab(d, "Basic");
+    let folder = d.path().join("config/looks");
+    h.state_mut().set_looks_folder(folder.clone());
+    press(&mut h, "Auto");
+    press(&mut h, "Looks");
+    (h, folder)
+}
+
+#[test]
+fn a_look_is_saved_under_a_name_and_used_again() {
+    let d = TempDir::new().unwrap();
+    let (mut h, folder) = looks_tab(&d);
+    let a = adjust(&h);
+    press(&mut h, "Name of the look");
+    text(&mut h, "Evening sun");
+    key(&mut h, Key::Enter);
+    assert!(folder.join("Evening sun.look").is_file());
+    press(&mut h, "Reset colors");
+    press(&mut h, "Evening sun");
+    assert_eq!(adjust(&h), a);
+    keys(&mut h, "u");
+    assert!(adjust(&h).is_identity(), "using a look is one step");
+    // Still there the next time.
+    keys(&mut h, "ee");
+    press(&mut h, "Looks");
+    press(&mut h, "Evening sun");
+    assert_eq!(adjust(&h), a);
+}
+
+#[test]
+fn a_look_is_not_replaced_by_accident() {
+    let d = TempDir::new().unwrap();
+    let (mut h, folder) = looks_tab(&d);
+    let first = jiv::adjust::Adjust { warmth: 12.0, ..Default::default() };
+    jiv::looks::save(&folder, "Mine", &first).unwrap();
+    press(&mut h, "Basic");
+    press(&mut h, "Looks");
+    let saved = |f: &Path| jiv::looks::load(f).0;
+    press(&mut h, "Name of the look");
+    text(&mut h, "mine");
+    key(&mut h, Key::Enter);
+    assert_eq!(saved(&folder)[0].adjust, first, "Enter is not enough");
+    press(&mut h, "Replace");
+    let now = saved(&folder);
+    assert_eq!((now.len(), &*now[0].name, &now[0].adjust), (1, "Mine", &adjust(&h)));
+}
+
+#[test]
+fn a_look_is_deleted_from_its_menu() {
+    let d = TempDir::new().unwrap();
+    let (mut h, folder) = looks_tab(&d);
+    for name in ["Keep", "Lose"] {
+        jiv::looks::save(&folder, name, &adjust(&h)).unwrap();
+    }
+    press(&mut h, "Basic");
+    press(&mut h, "Looks");
+    h.get_by_label("Lose").click_secondary();
+    settle(&mut h);
+    press(&mut h, "Delete \u{201c}Lose\u{201d}");
+    assert!(folder.join("Keep.look").exists() && !folder.join("Lose.look").exists());
+    assert!(h.query_by_label("Lose").is_none());
 }
 
 /// Press at one point, move, and release at another.

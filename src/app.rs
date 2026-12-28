@@ -14,6 +14,7 @@ use crate::{
     help::{self, HelpWindow},
     info::InfoWindow,
     loader::Loader,
+    looks_tab::LooksTab,
     panels::{Prompt, ResizePrompt, SavePrompt, info_id},
     recipe::{History, Recipe},
     render::{render, render_region, resample},
@@ -120,6 +121,7 @@ pub struct Jiv {
     pub(crate) prompt_in: ViewportId,
     pub(crate) colors_at: Option<Pos2>,
     pub(crate) colors: ColorsWindow,
+    pub(crate) looks: LooksTab,
     pub(crate) info_at: Option<Pos2>,
     pub(crate) info: InfoWindow,
     pub(crate) help_at: Option<Pos2>,
@@ -167,6 +169,7 @@ impl Jiv {
             prompt_in: ViewportId::ROOT,
             colors_at: None,
             colors: ColorsWindow::default(),
+            looks: LooksTab::default(),
             info_at: None,
             info: InfoWindow::default(),
             help_at: None,
@@ -634,6 +637,8 @@ impl Jiv {
                     self.colors_at = Some(self.beside(0.0));
                 }
             }
+            Cmd::CopyColors => self.copy_colors(),
+            Cmd::PasteColors => self.paste_colors(),
             Cmd::Info if self.info_at.is_some() => self.close_info(),
             Cmd::Info => self.info_at = Some(self.beside(60.0)),
             Cmd::EditInfo => {

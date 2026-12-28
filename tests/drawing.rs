@@ -139,7 +139,7 @@ fn cropping_and_showing_a_part_agree_with_the_whole() {
 fn drawings_lie_over_the_color_adjustments() {
     let src = white(20, 20);
     let r = with(&src, |r| {
-        r.adjust.brightness = 0.0;
+        r.adjust.exposure = -40.0;
         let half = Shape { fill: true, opacity: 0.5, ..shape(r, Kind::Rect, &[(0.0, 0.0), (10.0, 20.0)]) };
         r.shapes.push(Arc::new(half));
     });

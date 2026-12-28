@@ -64,12 +64,29 @@ When you overwrite a file, what was written becomes the new original.
 
 ## Colors
 
-The color window (`e`) has a live histogram and three tabs:
+The color window (`e`) has a live histogram and five tabs:
 
-- **Sliders** for brightness, contrast, gamma, saturation, hue, balance, sharpening and blur.
+- **Basic**: exposure, contrast, highlights and shadows; warmth, tint, vibrance, saturation and hue;
+  sharpening and blur. *Auto* finds a good start for the light, and *Pick a neutral spot* takes a
+  color cast away with one click on something gray. Double-click a name to reset its slider.
+- **Color**: a wheel each for shadows, midtones and highlights, to tint them or change their
+  brightness; and hue, saturation and brightness for each of eight colors. *Pick from the picture*
+  finds the one that a click lands on.
 - **Levels** for all channels or each one, with automatic levels and eyedroppers for the black,
   gray and white points.
 - **Curves** for all channels or each one. *Equalize* makes an ordinary curve you can then change.
+- **Looks**: everything set in this window, kept under a name to use on other pictures. Each is
+  shown as it would look on the current one.
+
+To give several pictures the same colors, press `Y` on the first and `P` on each of the others.
+
+Looks are small text files, which can be shared or changed by hand. They are in `jiv/looks` in the
+folder for settings: `~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on
+Windows.
+
+Nothing is cut off between the steps: what Exposure made too bright can be brought back with
+Highlights, or in Levels or Curves. Exposure and white balance work on light as a camera would, and
+saturation and hue leave the brightness alone.
 
 16-bit pictures keep their precision all the way through.
 
@@ -120,6 +137,7 @@ To save what you see instead, tick **Match screen resolution** when saving (`Ctr
 | `c` `A` `U` | crop, autocrop, uncrop |
 | `t` `T` `h` `v` | rotate right, left; flip horizontally, vertically |
 | `e` | color window |
+| `Y` `P` | copy the colors, use them on another picture |
 | `i` `I` | image info; `I` starts typing a caption |
 | `d` `1` … `8` | draw; the numbers choose the tool |
 | `u` `Ctrl+R` `R` | undo, redo, back to the original |
@@ -134,7 +152,9 @@ The keys of pxv 1.0.6 do the same here, except:
 
 - `U` takes back the crop but keeps later edits.
 - The arrow keys move the selection while there is one.
-- The color window has no Apply button, because there is nothing to bake in.
+- The color window has no Apply button, because there is nothing to bake in. Exposure takes the
+  place of Brightness, Warmth and Tint that of Red, Green and Blue, and Gamma is in Levels. The same
+  numbers do not give the same picture as in pxv.
 - Drawing has no Done or Cancel. Shapes stay changeable, and lie over the color adjustments.
 - Changed metadata is kept on saving by default; pxv drops it unless you tick a box.
 - "Grab" is gone. Paste a screenshot with `p` instead.

@@ -44,7 +44,7 @@ impl Histogram {
     pub fn new(samples: &[[f32; 3]], colors: &Colors, stage: Stage) -> Self {
         let empty = || Self { lum: [0; 256], rgb: [[0; 256]; 3], low: 0, high: 0 };
         let count = |mut h: Self, px: &[f32; 3]| {
-            let c = colors.before(stage, *px);
+            let c = colors.before(stage, *px).map(|v| v.clamp(0.0, 1.0));
             let bins = c.map(|v| (v * 255.0 + 0.5) as usize);
             let lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
             h.lum[(lum * 255.0 + 0.5) as usize] += 1;
@@ -67,6 +67,17 @@ impl Histogram {
 
     pub fn total(&self) -> u32 {
         self.lum.iter().sum()
+    }
+
+    /// The brightness that this part of the pixels stays below or at.
+    pub fn below(&self, part: f32) -> f32 {
+        let wanted = part * self.total() as f32;
+        let mut sum = 0;
+        let bin = self.lum.iter().position(|n| {
+            sum += n;
+            sum as f32 >= wanted
+        });
+        bin.unwrap_or(0) as f32 / 255.0
     }
 
     /// Percent of the pixels that lost detail in the shadows and in the highlights.
