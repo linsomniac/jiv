@@ -9,7 +9,7 @@
       each = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       # Opened at run time rather than linked, so the program has to be told where they are.
       libs = pkgs: with pkgs; lib.optionals stdenv.hostPlatform.isLinux [
-        libGL libxkbcommon wayland libx11 libxcursor libxi libxrandr
+        fontconfig libGL libxkbcommon wayland libx11 libxcursor libxi libxrandr
       ];
     in {
       packages = each (pkgs: {

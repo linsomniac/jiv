@@ -4,6 +4,7 @@ use crate::{
     adjust::Adjust,
     geometry::{Geometry, PxRect},
     recipe::Recipe,
+    shapes,
     source::{Pixels, Source},
 };
 use rayon::prelude::*;
@@ -54,7 +55,9 @@ pub fn render_region(src: &Source, recipe: &Recipe, size: (u32, u32), region: Px
     let radii = Radii::new(recipe, size);
     let padded = radii.pad(region, size);
     let buf = resample(src, &recipe.geometry, size, padded);
-    crop_buf(apply_adjust(buf, &recipe.adjust, radii), padded, region)
+    let mut buf = crop_buf(apply_adjust(buf, &recipe.adjust, radii), padded, region);
+    shapes::draw(&mut buf, &recipe.shapes, &recipe.geometry, size, region);
+    buf
 }
 
 /// Filter sizes in pixels of the picture being rendered.

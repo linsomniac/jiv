@@ -5,6 +5,7 @@ use crate::{
     geometry::{Geometry, PxRect},
     recipe::Recipe,
     render::{Buf, Radii, apply_adjust, crop_buf, resample},
+    shapes::{self, Shape},
     source::Source,
     view::Visible,
 };
@@ -36,6 +37,16 @@ struct Look {
 pub struct Canvas {
     resampled: Option<Resampled>,
     drawn: Option<(Look, TextureHandle)>,
+    overlay: Option<(Overlay, TextureHandle)>,
+}
+
+#[derive(PartialEq)]
+struct Overlay {
+    shapes: Vec<Arc<Shape>>,
+    geometry: Geometry,
+    size: (u32, u32),
+    region: PxRect,
+    squares: bool,
 }
 
 impl Canvas {
@@ -76,12 +87,41 @@ impl Canvas {
         let base = &self.resampled.as_ref().expect("filled above").buf;
         let mut buf = crop_buf(apply_adjust(base.clone(), &recipe.adjust, radii), padded, visible.region);
         buf.flatten(background);
-        let options = if squares { TextureOptions::NEAREST } else { TextureOptions::LINEAR };
-        let texture = ctx.load_texture("picture", to_image(&buf), options);
+        let texture = ctx.load_texture("picture", to_image(&buf), options(squares));
         let id = texture.id();
         self.drawn = Some((look, texture));
         id
     }
+
+    /// The drawings on a transparent ground, to go over the picture. A texture of its own, so that
+    /// the picture need not be redone while the mouse draws.
+    pub fn overlay(
+        &mut self,
+        ctx: &Context,
+        shapes: &[Arc<Shape>],
+        geometry: &Geometry,
+        visible: &Visible,
+        scale: f64,
+    ) -> Option<TextureId> {
+        if shapes.is_empty() {
+            self.overlay = None;
+            return None;
+        }
+        let (size, region, squares) = (visible.size, visible.region, scale >= SHOW_PIXELS_FROM);
+        let wanted = Overlay { shapes: shapes.to_vec(), geometry: *geometry, size, region, squares };
+        if self.overlay.as_ref().is_none_or(|(o, _)| *o != wanted) {
+            let count = region.w as usize * region.h as usize;
+            let mut buf = Buf { w: region.w, h: region.h, px: vec![[0.0; 4]; count] };
+            shapes::draw(&mut buf, shapes, geometry, size, region);
+            let texture = ctx.load_texture("drawings", to_image(&buf), options(squares));
+            self.overlay = Some((wanted, texture));
+        }
+        self.overlay.as_ref().map(|(_, t)| t.id())
+    }
+}
+
+fn options(squares: bool) -> TextureOptions {
+    if squares { TextureOptions::NEAREST } else { TextureOptions::LINEAR }
 }
 
 pub fn to_image(buf: &Buf) -> ColorImage {

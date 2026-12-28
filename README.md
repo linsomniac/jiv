@@ -73,6 +73,17 @@ The color window (`e`) has a live histogram and three tabs:
 
 16-bit pictures keep their precision all the way through.
 
+## Drawing
+
+`d` opens the tools: freehand, lines, arrows, rectangles, ellipses, a highlighter and text. `1`
+selects a shape to move, restyle or delete it; double-click a text to change it.
+
+There is no "Done": every shape is an edit like any other, and can still be changed until the file
+is overwritten. Shapes follow later crops and rotations, and stay sharp at any size.
+
+Text can be in any script your fonts have, but right-to-left and joined scripts such as Arabic are
+not laid out properly yet.
+
 ## The screen is not the picture
 
 Zooming and window size never affect what is saved. A 4K picture on a Full HD screen saves as 4K.
@@ -92,6 +103,7 @@ To save what you see instead, tick **Match screen resolution** when saving (`Ctr
 | `c` `A` `U` | crop, autocrop, uncrop |
 | `t` `T` `h` `v` | rotate right, left; flip horizontally, vertically |
 | `e` `i` | color window, image info |
+| `d` `1` … `8` | draw; the numbers choose the tool |
 | `u` `Ctrl+R` `R` | undo, redo, back to the original |
 | `y` `p` | copy the result, paste an image |
 | `Ctrl+S` `q` | save, quit |
@@ -105,6 +117,7 @@ The keys of pxv 1.0.6 do the same here, except:
 - `U` takes back the crop but keeps later edits.
 - The arrow keys move the selection while there is one.
 - The color window has no Apply button, because there is nothing to bake in.
+- Drawing has no Done or Cancel. Shapes stay changeable, and lie over the color adjustments.
 - "Grab" is gone. Paste a screenshot with `p` instead.
 
 ## Files

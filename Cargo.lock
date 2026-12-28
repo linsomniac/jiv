@@ -1653,15 +1653,19 @@ dependencies = [
 name = "jiv"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "egui",
  "egui_kittest",
+ "egui_system_font_provider",
+ "epaint_default_fonts",
  "image",
  "kamadak-exif",
  "pollster",
  "rayon",
  "rfd",
  "tempfile",
+ "tiny-skia",
  "winit",
 ]
 

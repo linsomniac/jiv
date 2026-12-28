@@ -1,16 +1,19 @@
 //! What to do to a source, and the undo history of it.
 
-use crate::{adjust::Adjust, geometry::Geometry};
+use crate::{adjust::Adjust, geometry::Geometry, shapes::Shape};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recipe {
     pub geometry: Geometry,
     pub adjust: Adjust,
+    /// Drawn over the picture, the last one on top. Shared between undo steps.
+    pub shapes: Vec<Arc<Shape>>,
 }
 
 impl Recipe {
     pub fn new((w, h): (u32, u32)) -> Self {
-        Self { geometry: Geometry::new(w, h), adjust: Adjust::default() }
+        Self { geometry: Geometry::new(w, h), adjust: Adjust::default(), shapes: Vec::new() }
     }
 }
 
@@ -20,7 +23,7 @@ struct Step {
     recipe: Recipe,
 }
 
-/// Unlimited undo. A recipe is at most a few kilobytes, so every step is simply kept.
+/// Unlimited undo. A recipe is a few kilobytes at most, as shapes are shared, so every step is simply kept.
 pub struct History {
     steps: Vec<Step>,
     at: usize,

@@ -132,8 +132,8 @@ impl Jiv {
     pub(crate) fn pick_point(&mut self, x: u32, y: u32) {
         let Some(pick) = self.colors.pick.take() else { return };
         let Some(sample) = self.color_entering(Stage::ChannelLevels, x, y) else { return };
-        self.edit_color("eyedropper", |r| r.adjust.tone.pick(pick, sample));
-        self.end_color_edit();
+        self.edit_merged("eyedropper", |r| r.adjust.tone.pick(pick, sample));
+        self.end_merged_edit();
     }
 
     pub(crate) fn colors_ui(&mut self, ui: &mut Ui) {
@@ -146,8 +146,8 @@ impl Jiv {
         self.live_histogram(ui, &mut w, &recipe);
         ui.horizontal(|ui| {
             if ui.button("Reset colors").clicked() {
-                self.edit_color("color reset", |r| r.adjust = Default::default());
-                self.end_color_edit();
+                self.edit_merged("color reset", |r| r.adjust = Default::default());
+                self.end_merged_edit();
             }
             let comparing = ui.button("Hold to compare").is_pointer_button_down_on();
             if comparing != w.comparing {
@@ -225,10 +225,10 @@ impl Jiv {
             a.blur = blur / scale;
         }
         if let Some(name) = changed {
-            self.edit_color(&name.to_lowercase(), |r| r.adjust = a);
+            self.edit_merged(&name.to_lowercase(), |r| r.adjust = a);
         }
         if released {
-            self.end_color_edit();
+            self.end_merged_edit();
         }
     }
 
@@ -245,12 +245,12 @@ impl Jiv {
         ui.horizontal(|ui| {
             w.channel_row(ui);
             if ui.button("Auto").on_hover_text("Stretch each channel to its full range").clicked() {
-                self.edit_color("auto levels", |r| r.adjust.tone.auto_levels(&auto_input));
-                self.end_color_edit();
+                self.edit_merged("auto levels", |r| r.adjust.tone.auto_levels(&auto_input));
+                self.end_merged_edit();
             }
             if ui.button("Reset levels").clicked() {
-                self.edit_color("levels reset", |r| r.adjust.tone.levels = Default::default());
-                self.end_color_edit();
+                self.edit_merged("levels reset", |r| r.adjust.tone.levels = Default::default());
+                self.end_merged_edit();
             }
         });
 
@@ -310,10 +310,10 @@ impl Jiv {
             ui.end_row();
         });
         if l != adjust.tone.levels[channel] {
-            self.edit_color("levels", |r| r.adjust.tone.levels[channel] = l);
+            self.edit_merged("levels", |r| r.adjust.tone.levels[channel] = l);
         }
         if released {
-            self.end_color_edit();
+            self.end_merged_edit();
         }
 
         ui.add_space(4.0);
@@ -354,14 +354,14 @@ impl Jiv {
                     (_, Some(shown)) => w.histogram(shown, g, adjust, Stage::Curves),
                 };
                 (w.channel, w.point) = (ALL, None);
-                self.edit_color("equalize", |r| r.adjust.tone.equalize(&input));
-                self.end_color_edit();
+                self.edit_merged("equalize", |r| r.adjust.tone.equalize(&input));
+                self.end_merged_edit();
             }
             for (name, new) in [("Invert", Curve::inverted()), ("Reset curve", Curve::default())] {
                 if ui.button(name).clicked() {
                     w.point = None;
-                    self.edit_color(&name.to_lowercase(), |r| r.adjust.tone.curves[channel] = new);
-                    self.end_color_edit();
+                    self.edit_merged(&name.to_lowercase(), |r| r.adjust.tone.curves[channel] = new);
+                    self.end_merged_edit();
                 }
             }
         });
@@ -370,10 +370,10 @@ impl Jiv {
              Page Up and Page Down choose another, Enter adds one after it, Delete removes it.",
         );
         if curve != adjust.tone.curves[channel] {
-            self.edit_color("curve", |r| r.adjust.tone.curves[channel] = curve);
+            self.edit_merged("curve", |r| r.adjust.tone.curves[channel] = curve);
         }
         if released {
-            self.end_color_edit();
+            self.end_merged_edit();
         }
     }
 }

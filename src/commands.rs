@@ -5,6 +5,7 @@
 //! positions, so `>` and `?` work on every keyboard layout. Where xv or pxv had a key for
 //! something, it is the same here.
 
+use crate::{drawing::Tool, shapes::Kind};
 use egui::{Event, Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,9 @@ pub enum Cmd {
     FlipHorizontal,
     FlipVertical,
     Colors,
+    Draw,
+    /// Choose a drawing tool, and start drawing if necessary.
+    Tool(Tool),
     Undo,
     Redo,
     Reset,
@@ -102,6 +106,15 @@ pub const BINDINGS: &[Binding] = &[
     bind(Cmd::FlipHorizontal, "Flip horizontally", &[Char('h')]),
     bind(Cmd::FlipVertical, "Flip vertically", &[Char('v')]),
     bind(Cmd::Colors, "Color editor", &[Char('e')]),
+    bind(Cmd::Draw, "Draw on the picture", &[Char('d')]),
+    bind(Cmd::Tool(Tool::Select), "Draw: select and move", &[Char('1')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Freehand)), "Draw: freehand", &[Char('2')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Line)), "Draw: line", &[Char('3')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Arrow)), "Draw: arrow", &[Char('4')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Rect)), "Draw: rectangle", &[Char('5')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Ellipse)), "Draw: ellipse", &[Char('6')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Highlight)), "Draw: highlighter", &[Char('7')]),
+    bind(Cmd::Tool(Tool::Draw(Kind::Text)), "Draw: text", &[Char('8')]),
     bind(Cmd::Undo, "Undo", &[Char('u'), Ctrl(Key::Z)]),
     bind(Cmd::Redo, "Redo", &[Ctrl(Key::R), Ctrl(Key::Y), CtrlShift(Key::Z)]),
     bind(Cmd::Reset, "Back to the original", &[Char('R')]),

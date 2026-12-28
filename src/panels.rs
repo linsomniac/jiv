@@ -5,7 +5,7 @@ use crate::{
     browser::file_name,
     colors,
     commands::{self, BINDINGS, Cmd},
-    metadata,
+    drawing, metadata,
     render::render,
     save::{self, KeepMeta, SaveOptions},
     sizespec,
@@ -23,7 +23,24 @@ pub enum Prompt {
     /// How many pictures have unsaved edits.
     Quit(usize),
     Print,
+    Text(TextPrompt),
     Help,
+}
+
+/// A text to be drawn on the picture.
+pub struct TextPrompt {
+    pub text: String,
+    /// Where a new one starts, in pixels of the result.
+    pub at: Option<(f64, f64)>,
+    /// Index of an existing one that is being changed.
+    pub edits: Option<usize>,
+    select_all: bool,
+}
+
+impl TextPrompt {
+    pub fn new(text: String, at: Option<(f64, f64)>, edits: Option<usize>) -> Self {
+        Self { text, at, edits, select_all: true }
+    }
 }
 
 pub struct ResizePrompt {
@@ -156,6 +173,12 @@ impl Jiv {
                 Prompt::Resize(p) => resize_ui(ui, p),
                 Prompt::Save(p) => self.save_ui(ui, p),
                 Prompt::Help => help_ui(ui),
+                Prompt::Text(p) => {
+                    ui.label("Text to draw:");
+                    let all = std::mem::take(&mut p.select_all).then(|| (0, p.text.chars().count()));
+                    text_field(ui, Id::unique("drawn text"), &mut p.text, "", all);
+                    buttons(ui, "Draw")
+                }
                 Prompt::Print => {
                     ui.label("Print the picture as it looks now?");
                     buttons(ui, "Print")
@@ -187,6 +210,12 @@ impl Jiv {
             }
             (Answer::Accept, Prompt::Quit(_)) => return self.quit_now(),
             (Answer::Accept, Prompt::Print) => return self.print(),
+            (Answer::Accept, Prompt::Text(_)) => {
+                if let Prompt::Text(p) = prompt {
+                    self.place_text(p);
+                }
+                return;
+            }
         }
         self.prompt = Some(prompt);
         // Show the effect of the key right away, such as the warning about overwriting.
@@ -297,6 +326,15 @@ impl Jiv {
                 self.close_colors();
             }
         }
+        if let Some(at) = self.draw_at {
+            let builder = window("jiv: draw", at, drawing::SIZE);
+            let close = ctx.show_viewport_immediate(draw_id(), builder, |ui, class| {
+                self.side_window(ui, class, Self::draw_ui)
+            });
+            if close {
+                self.stop_drawing();
+            }
+        }
         if let Some(at) = self.info_at {
             let id = info_id();
             let builder = window("jiv: info", at, vec2(SIDE_WIDTH, 370.0));
@@ -309,7 +347,9 @@ impl Jiv {
     }
 
     pub(crate) fn side_window_open(&self, id: ViewportId) -> bool {
-        (id == colors_id() && self.colors_at.is_some()) || (id == info_id() && self.info_at.is_some())
+        (id == colors_id() && self.colors_at.is_some())
+            || (id == info_id() && self.info_at.is_some())
+            || (id == draw_id() && self.draw_at.is_some())
     }
 
     /// True if the window should close.
@@ -376,6 +416,10 @@ fn colors_id() -> ViewportId {
     ViewportId::from_hash_of("colors")
 }
 
+fn draw_id() -> ViewportId {
+    ViewportId::from_hash_of("draw")
+}
+
 fn info_id() -> ViewportId {
     ViewportId::from_hash_of("info")
 }
@@ -428,7 +472,7 @@ fn help_ui(ui: &mut Ui) -> Answer {
                 ("Arrows", "With a selection: move it. Shift resizes, Ctrl goes by 10"),
                 ("Shift+Arrows", "Without a selection: pan"),
                 ("Wheel, middle drag", "Pan. Ctrl+wheel zooms at the pointer"),
-                ("Esc", "End the slideshow, drop the selection, leave full screen, close panels"),
+                ("Esc", "End the slideshow or drawing, drop the selection, leave full screen, close panels"),
             ] {
                 ui.strong(keys);
                 ui.add(egui::Label::new(text).wrap());
@@ -455,7 +499,7 @@ pub fn menu(ui: &mut Ui) -> Option<Cmd> {
     use Cmd::*;
     items(ui, &[Open, Save]);
     ui.separator();
-    items(ui, &[Crop, Autocrop, Resize, Colors, Undo]);
+    items(ui, &[Crop, Autocrop, Resize, Colors, Draw, Undo]);
     ui.menu_button("More edits", |ui| {
         items(ui, &[RotateRight, RotateLeft, FlipHorizontal, FlipVertical, Select, Uncrop, Redo, Reset]);
     });

@@ -53,6 +53,27 @@ impl Geometry {
         if self.orient.swap { PxRect::new(y, x, r.h, r.w) } else { PxRect::new(x, y, r.w, r.h) }
     }
 
+    /// The point of the source at a point of the output.
+    pub fn to_source(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let (w, h) = (f64::from(self.out.0), f64::from(self.out.1));
+        let x = if self.orient.flip_x { w - x } else { x };
+        let y = if self.orient.flip_y { h - y } else { y };
+        // From here on as fractions, which do not depend on the axis order.
+        let (x, y) = if self.orient.swap { (y / h, x / w) } else { (x / w, y / h) };
+        let [x0, y0, x1, y1] = self.src;
+        (x0 + x * (x1 - x0), y0 + y * (y1 - y0))
+    }
+
+    /// The reverse of `to_source`.
+    pub fn from_source(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        let [x0, y0, x1, y1] = self.src;
+        let (x, y) = ((x - x0) / (x1 - x0), (y - y0) / (y1 - y0));
+        let (x, y) = if self.orient.swap { (y, x) } else { (x, y) };
+        let (w, h) = (f64::from(self.out.0), f64::from(self.out.1));
+        let x = if self.orient.flip_x { w - x * w } else { x * w };
+        (x, if self.orient.flip_y { h - y * h } else { y * h })
+    }
+
     /// Output pixels per source pixel, for a result rendered at `size`.
     pub fn scale_at(&self, size: (u32, u32)) -> f64 {
         let (w, h) = self.native_size(size);

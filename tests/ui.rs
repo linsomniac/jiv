@@ -1,7 +1,7 @@
 //! Drives the real application with real input events, without a window.
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
-use jiv::{app::Jiv, commands::BINDINGS, geometry::PxRect, tone::Curve};
+use jiv::{app::Jiv, commands::BINDINGS, geometry::PxRect, shapes::Kind, tone::Curve};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -18,8 +18,10 @@ fn picture(d: &TempDir, name: &str, w: u32, h: u32) -> PathBuf {
 
 fn start(files: &[PathBuf]) -> H {
     let files = files.to_vec();
-    let mut h =
-        Harness::builder().with_size([800.0, 600.0]).build_eframe(move |cc| Jiv::new(&cc.egui_ctx, files));
+    let mut h = Harness::builder()
+        .with_step_dt(1.0 / 60.0)
+        .with_size([800.0, 600.0])
+        .build_eframe(move |cc| Jiv::new(&cc.egui_ctx, files));
     settle(&mut h);
     h
 }
@@ -478,4 +480,213 @@ fn level_markers_are_dragged_as_one_undo_step() {
     assert_eq!(drag("Output levels", 254.0, 200.0).out_white, 200);
     keys(&mut h, "uuuu");
     assert!(h.state().recipe().unwrap().adjust.is_identity());
+}
+
+/// Press at one point, move, and release at another.
+fn stroke(h: &mut H, from: (f32, f32), to: (f32, f32)) {
+    h.drag_at(from.into());
+    h.step();
+    h.hover_at(egui::pos2((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0));
+    h.step();
+    h.hover_at(to.into());
+    h.step();
+    h.drop_at(to.into());
+    settle(h);
+}
+fn kinds(h: &H) -> Vec<Kind> {
+    h.state().recipe().unwrap().shapes.iter().map(|s| s.kind).collect()
+}
+
+/// Shown at half size, starting 75 down. The tools float over the left part here.
+fn canvas(d: &TempDir) -> H {
+    start(&[picture(d, "a.png", 1600, 900), picture(d, "b.png", 50, 20)])
+}
+
+#[test]
+fn drawing_an_arrow_and_undoing_it() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "4");
+    stroke(&mut h, (500.0, 175.0), (700.0, 275.0));
+    let shapes = h.state().recipe().unwrap().shapes;
+    assert_eq!(
+        (shapes[0].kind, &shapes[0].points[..]),
+        (Kind::Arrow, &[(1000.0, 200.0), (1400.0, 400.0)][..])
+    );
+    assert_eq!(h.state().selection(), None);
+    stroke(&mut h, (500.0, 400.0), (700.0, 400.0));
+    keys(&mut h, "u");
+    assert_eq!(kinds(&h), [Kind::Arrow]);
+    ctrl(&mut h, Key::S);
+    text(&mut h, "copy");
+    key(&mut h, Key::Enter);
+    let saved = image::open(d.path().join("copy.png")).unwrap().to_rgb8();
+    assert_eq!(saved.get_pixel(1200, 300).0, [255, 0, 0]);
+}
+
+#[test]
+fn every_tool_draws_its_own_kind() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "d");
+    for (i, tool) in ["2", "3", "4", "5", "6", "7"].iter().enumerate() {
+        keys(&mut h, tool);
+        let y = 120.0 + 30.0 * i as f32;
+        stroke(&mut h, (460.0, y), (560.0, y + 20.0));
+    }
+    use Kind::*;
+    assert_eq!(kinds(&h), [Freehand, Line, Arrow, Rect, Ellipse, Highlight]);
+}
+
+#[test]
+fn a_label_is_typed_after_a_click_and_changed_after_a_double_click() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    let label = |h: &H| h.state().recipe().unwrap().shapes.first().map(|s| s.text.clone());
+    keys(&mut h, "8");
+    click_at(&mut h, egui::pos2(500.0, 175.0));
+    text(&mut h, "Quack");
+    key(&mut h, Key::Enter);
+    assert_eq!(label(&h).as_deref(), Some("Quack"));
+    keys(&mut h, "1");
+    // Long enough not to count as part of the double click.
+    h.run_steps(30);
+    let on_text = egui::pos2(510.0, 185.0);
+    click_at(&mut h, on_text);
+    click_at(&mut h, on_text);
+    text(&mut h, "Moo");
+    key(&mut h, Key::Enter);
+    assert_eq!(label(&h).as_deref(), Some("Moo"));
+    keys(&mut h, "8");
+    click_at(&mut h, egui::pos2(500.0, 300.0));
+    key(&mut h, Key::Enter);
+    assert_eq!(kinds(&h).len(), 1, "nothing typed, nothing drawn");
+}
+
+#[test]
+fn a_shape_is_moved_with_the_mouse_and_the_keyboard_and_deleted() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "3");
+    stroke(&mut h, (500.0, 175.0), (700.0, 175.0));
+    let start = |h: &H| {
+        let (x, y) = h.state().recipe().unwrap().shapes[0].points[0];
+        (x.round(), y.round())
+    };
+    assert_eq!(start(&h), (1000.0, 200.0));
+    keys(&mut h, "1");
+    stroke(&mut h, (600.0, 176.0), (650.0, 226.0));
+    assert_eq!(start(&h), (1100.0, 300.0));
+    key(&mut h, Key::ArrowRight);
+    ctrl(&mut h, Key::ArrowDown);
+    assert_eq!(start(&h), (1101.0, 310.0));
+    key(&mut h, Key::Delete);
+    assert_eq!(kinds(&h), []);
+    keys(&mut h, "u");
+    assert_eq!(start(&h), (1101.0, 310.0));
+    keys(&mut h, "uuu");
+    assert_eq!(start(&h), (1000.0, 200.0), "a whole drag is one undo step");
+    assert_eq!(name(&h), "a.png");
+}
+
+#[test]
+fn the_controls_restyle_the_selected_shape_as_well() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "5");
+    stroke(&mut h, (430.0, 400.0), (500.0, 480.0));
+    keys(&mut h, "1");
+    click_at(&mut h, egui::pos2(465.0, 400.0));
+    let first = h.state().recipe().unwrap().shapes[0].clone();
+    press(&mut h, "Thick");
+    press(&mut h, "Filled");
+    let now = h.state().recipe().unwrap().shapes[0].clone();
+    assert_eq!((now.width, now.fill), (first.width * 2.0, true));
+    keys(&mut h, "5");
+    stroke(&mut h, (430.0, 100.0), (500.0, 180.0));
+    let second = h.state().recipe().unwrap().shapes[1].clone();
+    assert_eq!((second.width, second.fill), (now.width, true), "and apply to the next one");
+}
+
+#[test]
+fn escape_leaves_drawing_step_by_step() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "3");
+    // In the middle of a line: it is dropped, and the rest of the drag draws nothing.
+    h.drag_at(egui::pos2(500.0, 175.0));
+    h.step();
+    h.hover_at(egui::pos2(600.0, 175.0));
+    h.step();
+    key(&mut h, Key::Escape);
+    h.hover_at(egui::pos2(650.0, 175.0));
+    h.step();
+    h.drop_at(egui::pos2(700.0, 175.0));
+    settle(&mut h);
+    assert_eq!(kinds(&h), []);
+    assert!(h.state().is_drawing());
+    key(&mut h, Key::Escape);
+    assert!(!h.state().is_drawing());
+    stroke(&mut h, (500.0, 175.0), (700.0, 275.0));
+    assert!(h.state().selection().is_some() && kinds(&h).is_empty(), "dragging selects again");
+}
+
+#[test]
+fn drawings_stay_with_their_picture() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "3");
+    stroke(&mut h, (500.0, 175.0), (700.0, 275.0));
+    key(&mut h, Key::Space);
+    assert_eq!((name(&h).as_str(), kinds(&h).len()), ("b.png", 0));
+    key(&mut h, Key::Space);
+    assert_eq!((name(&h).as_str(), kinds(&h).len()), ("a.png", 1));
+    keys(&mut h, "tq");
+    assert_eq!(out(&h), (900, 1600), "other commands work while drawing");
+    assert!(!closing(&h), "a drawing is an unsaved edit");
+}
+
+#[test]
+fn turning_the_picture_in_the_middle_of_a_stroke_drops_the_stroke() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "3");
+    h.drag_at(egui::pos2(500.0, 175.0));
+    h.step();
+    h.hover_at(egui::pos2(600.0, 175.0));
+    h.step();
+    keys(&mut h, "t");
+    h.hover_at(egui::pos2(650.0, 275.0));
+    h.step();
+    h.drop_at(egui::pos2(700.0, 275.0));
+    settle(&mut h);
+    assert_eq!((out(&h), kinds(&h).len()), ((900, 1600), 0));
+}
+
+#[test]
+fn a_label_that_vanished_while_its_text_was_being_changed_is_left_alone() {
+    let d = TempDir::new().unwrap();
+    let mut h = canvas(&d);
+    keys(&mut h, "8");
+    click_at(&mut h, egui::pos2(500.0, 175.0));
+    text(&mut h, "Quack");
+    key(&mut h, Key::Enter);
+    keys(&mut h, "1");
+    h.run_steps(30);
+    // Overwrite the file, and open the label for changing before that is finished.
+    ctrl(&mut h, Key::S);
+    key(&mut h, Key::Enter);
+    h.key_press(Key::Enter);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            let (button, modifiers) = (egui::PointerButton::Primary, Modifiers::NONE);
+            h.event(Event::PointerButton { pos: egui::pos2(510.0, 185.0), button, pressed, modifiers });
+            h.step();
+        }
+    }
+    settle(&mut h);
+    assert_eq!(kinds(&h), [], "the label is now part of the picture");
+    text(&mut h, "Moo");
+    key(&mut h, Key::Enter);
+    assert_eq!(kinds(&h), []);
 }

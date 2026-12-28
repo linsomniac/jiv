@@ -8,6 +8,7 @@ use crate::{
     cli::{SHORTEST_INTERVAL, SLIDESHOW_INTERVAL},
     colors::ColorsWindow,
     commands::{self, Cmd},
+    drawing::Drawing,
     files::{self, FileList},
     geometry::PxRect,
     loader::Loader,
@@ -118,6 +119,9 @@ pub struct Jiv {
     pub(crate) colors_at: Option<Pos2>,
     pub(crate) colors: ColorsWindow,
     pub(crate) info_at: Option<Pos2>,
+    /// Set while drawing.
+    pub(crate) draw_at: Option<Pos2>,
+    pub(crate) drawing: Drawing,
     /// In the previous frame, which is what a key pressed now refers to.
     menu_open: bool,
     message: Option<(String, Instant)>,
@@ -157,6 +161,8 @@ impl Jiv {
             colors_at: None,
             colors: ColorsWindow::default(),
             info_at: None,
+            draw_at: None,
+            drawing: Drawing::default(),
             menu_open: false,
             message: None,
             title: String::new(),
@@ -241,7 +247,11 @@ impl Jiv {
     fn run_slideshow(&mut self) {
         let Some(due) = self.slideshow else { return };
         let now = Instant::now();
-        let held = self.prompt.is_some() || self.menu_open || self.picking.is_some() || self.drag.is_some();
+        let held = self.prompt.is_some()
+            || self.menu_open
+            || self.picking.is_some()
+            || self.drag.is_some()
+            || self.is_drawing();
         let due = if held || self.is_busy() {
             now + self.slideshow_interval
         } else if now >= due {
@@ -280,6 +290,7 @@ impl Jiv {
                 self.shown = Some(Shown { path: path.clone(), source: source.clone() });
                 self.error = None;
                 self.selection = None;
+                self.drawing.let_go();
                 self.view = View::default();
                 self.resize_window = true;
             }
@@ -289,6 +300,7 @@ impl Jiv {
     fn go(&mut self, by: isize) {
         self.files.step(by);
         self.selection = None;
+        self.drawing.let_go();
         self.error = None;
     }
 
@@ -409,7 +421,7 @@ impl Jiv {
     // Edits
 
     /// Change the recipe as one undo step.
-    fn edit(&mut self, label: &str, f: impl FnOnce(&mut Recipe)) {
+    pub(crate) fn edit(&mut self, label: &str, f: impl FnOnce(&mut Recipe)) {
         self.with_history(|h| h.edit(label, f));
     }
 
@@ -426,18 +438,19 @@ impl Jiv {
         let result = f(history);
         if history.current().geometry != before {
             self.selection = None;
+            self.drawing.stop_drag();
             self.view.center = (0.5, 0.5);
             self.resize_window = true;
         }
         result
     }
 
-    /// Change a color slider; a whole drag is one undo step.
-    pub(crate) fn edit_color(&mut self, label: &str, f: impl FnOnce(&mut Recipe)) {
+    /// Follow a slider or the mouse; everything until `end_merged_edit` is one undo step.
+    pub(crate) fn edit_merged(&mut self, label: &str, f: impl FnOnce(&mut Recipe)) {
         self.with_history(|h| h.edit_merged(label, f));
     }
 
-    pub(crate) fn end_color_edit(&mut self) {
+    pub(crate) fn end_merged_edit(&mut self) {
         self.with_history(History::end_merge);
     }
 
@@ -575,17 +588,28 @@ impl Jiv {
             Cmd::RotateLeft => self.edit("rotate", |r| r.geometry.rotate_ccw()),
             Cmd::FlipHorizontal => self.edit("flip", |r| r.geometry.flip_h()),
             Cmd::FlipVertical => self.edit("flip", |r| r.geometry.flip_v()),
+            Cmd::Draw if self.is_drawing() => self.stop_drawing(),
+            Cmd::Draw => self.draw_at = Some(self.beside(120.0)),
+            Cmd::Tool(tool) => {
+                if !self.is_drawing() {
+                    self.run(Cmd::Draw);
+                }
+                self.choose_tool(tool);
+            }
             Cmd::Undo => {
+                self.drawing.let_go();
                 if let Some(label) = self.with_history(|h| Some(h.undo())) {
                     self.say(label.map_or("Nothing to undo".into(), |l| format!("Undid {l}")));
                 }
             }
             Cmd::Redo => {
+                self.drawing.let_go();
                 if let Some(label) = self.with_history(|h| Some(h.redo())) {
                     self.say(label.map_or("Nothing to redo".into(), |l| format!("Redid {l}")));
                 }
             }
             Cmd::Reset => {
+                self.drawing.let_go();
                 if let Some(size) = self.shown.as_ref().map(|s| s.source.size()) {
                     self.edit("back to the original", |r| *r = Recipe::new(size));
                 }
@@ -611,7 +635,7 @@ impl Jiv {
 
     /// AIDEV-NOTE: The prompt appears in the window the key was pressed in, because that is the
     /// one with the keyboard; most systems do not let a program move the focus.
-    fn ask(&mut self, prompt: Prompt) {
+    pub(crate) fn ask(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
         self.prompt_in = self.ctx.viewport_id();
     }
@@ -690,6 +714,8 @@ impl Jiv {
                 if self.slideshow.take().is_some() {
                     self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
                     self.say("Slideshow stopped");
+                } else if self.is_drawing() {
+                    self.escape_drawing();
                 } else if self.selection.take().is_some() {
                 } else if fullscreen == Some(true) {
                     self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
@@ -699,10 +725,18 @@ impl Jiv {
                 }
                 return true;
             }
+            Key::Delete | Key::Backspace if self.drawing.selected.is_some() => {
+                self.delete_shape();
+                return true;
+            }
             _ => return false,
         };
         let Some(out) = self.recipe().map(|r| r.geometry.out) else { return false };
-        if let Some(s) = &mut self.selection {
+        if self.drawing.selected.is_some() {
+            let step = if m.command { 10.0 } else { 1.0 };
+            self.nudge_shape((f64::from(dx) * step, f64::from(dy) * step));
+            true
+        } else if let Some(s) = &mut self.selection {
             let step = if m.command { 10 } else { 1 };
             let nudge = |v: u32, d: i32, min: u32, max: u32| {
                 v.saturating_add_signed(d * step).clamp(min, max.max(min))
@@ -764,6 +798,8 @@ impl Jiv {
             if let (true, Some((x, y))) = (response.clicked(), self.pointer) {
                 self.pick_point(x, y);
             }
+        } else if self.is_drawing() {
+            self.draw_with_mouse(ui, &response, &layout, &recipe, &to_px);
         } else {
             self.drag_selection(ui, &response, &layout, out, f64::from(ppp), &to_px);
         }
@@ -775,6 +811,16 @@ impl Jiv {
         let at = Rect::from_min_max(to_ui(visible.min), to_ui(visible.max));
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(texture, at, uv, Color32::WHITE);
+        // As they are now, with what the mouse just did.
+        let mut shapes = self.recipe().map(|r| r.shapes).unwrap_or_default();
+        shapes.extend(self.drawing.draft.clone());
+        if let Some(t) = self.canvas.overlay(ui.ctx(), &shapes, &recipe.geometry, &visible, layout.scale) {
+            ui.painter().image(t, at, uv, Color32::WHITE);
+        }
+        if let Some(shape) = self.drawing.selected.and_then(|i| shapes.get(i)) {
+            let [a, b, c, d] = shape.corners(&recipe.geometry).map(|p| to_ui(layout.to_screen(p)));
+            dashes(ui, &[a, b, c, d, a]);
+        }
 
         if let Some(s) = self.selection {
             let corner = |x: u32, y: u32| to_ui(layout.to_screen((x.into(), y.into())));
@@ -1053,11 +1099,15 @@ fn works_while_browsing(cmd: Cmd) -> bool {
     matches!(cmd, Cmd::Browse | Cmd::Open | Cmd::Paste | Cmd::Quit | Cmd::Fullscreen | Cmd::Help)
 }
 
+/// In two colors, so it is visible on any picture.
+fn dashes(ui: &Ui, line: &[Pos2]) {
+    ui.painter().add(egui::Shape::line(line.to_vec(), Stroke::new(1.5, Color32::BLACK)));
+    ui.painter().extend(egui::Shape::dashed_line(line, Stroke::new(1.5, Color32::YELLOW), 5.0, 5.0));
+}
+
 fn draw_selection(ui: &Ui, r: Rect, s: PxRect) {
     let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-    // Two colors, so it is visible on any picture.
-    ui.painter().add(egui::Shape::line(corners.to_vec(), Stroke::new(1.5, Color32::BLACK)));
-    ui.painter().extend(egui::Shape::dashed_line(&corners, Stroke::new(1.5, Color32::YELLOW), 5.0, 5.0));
+    dashes(ui, &corners);
     let text = format!("{}×{}  +{}+{}", s.w, s.h, s.x, s.y);
     let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(13.0), Color32::YELLOW);
     let screen = ui.max_rect();
