@@ -478,7 +478,7 @@ fn help_ui(ui: &mut Ui) -> Answer {
                 ("Arrows", "With a selection: move it. Shift resizes, Ctrl goes by 10"),
                 ("Shift+Arrows", "Without a selection: pan"),
                 ("Wheel, middle drag", "Pan. Ctrl+wheel zooms at the pointer"),
-                ("Esc", "Drop the selection, leave full screen, close panels"),
+                ("Esc", "End the slideshow, drop the selection, leave full screen, close panels"),
             ] {
                 ui.strong(keys);
                 ui.add(egui::Label::new(text).wrap());
@@ -511,7 +511,7 @@ pub fn menu(ui: &mut Ui) -> Option<Cmd> {
     });
     ui.separator();
     ui.menu_button("View", |ui| {
-        items(ui, &[Browse, Info, Normal, Fit, Fill, Double, Halve, Fullscreen, Background]);
+        items(ui, &[Browse, Info, Normal, Fit, Fill, Double, Halve, Fullscreen, Slideshow, Background]);
     });
     ui.menu_button("Copy, paste, print", |ui| items(ui, &[Copy, Paste, Print]));
     items(ui, &[Help, Quit]);

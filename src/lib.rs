@@ -7,6 +7,7 @@
 
 pub mod adjust;
 pub mod autocrop;
+pub mod cli;
 pub mod files;
 pub mod geometry;
 pub mod metadata;

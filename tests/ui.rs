@@ -189,7 +189,7 @@ fn quitting_with_unsaved_edits_takes_a_second_q() {
 fn cropping_with_the_keyboard_alone() {
     let d = TempDir::new().unwrap();
     let mut h = start(&[picture(&d, "a.png", 400, 300)]);
-    keys(&mut h, "s");
+    keys(&mut h, "S");
     assert_eq!(h.state().selection(), Some(PxRect::new(40, 30, 320, 240)));
     key(&mut h, Key::ArrowRight);
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
@@ -259,7 +259,7 @@ fn the_browser_opens_the_chosen_picture() {
 fn every_panel_can_be_shown() {
     let d = TempDir::new().unwrap();
     let mut h = start(&[picture(&d, "a.png", 40, 30)]);
-    for k in ["?", "e", "i", "V"] {
+    for k in ["?", "e", "i", "b", "V"] {
         keys(&mut h, k);
         key(&mut h, Key::Escape);
     }
@@ -279,7 +279,7 @@ fn no_key_is_bound_twice() {
 fn escape_closes_the_context_menu_before_anything_else() {
     let d = TempDir::new().unwrap();
     let mut h = start(&[picture(&d, "a.png", 400, 300)]);
-    keys(&mut h, "s");
+    keys(&mut h, "S");
     let pos = egui::pos2(400.0, 300.0);
     h.hover_at(pos);
     for pressed in [true, false] {
@@ -292,4 +292,71 @@ fn escape_closes_the_context_menu_before_anything_else() {
     key(&mut h, Key::Escape);
     assert!(!h.ctx.any_popup_open(), "menu closed");
     assert!(h.state().selection().is_some(), "selection untouched");
+}
+
+/// Let `time` pass, drawing frames as a real window would.
+fn wait(h: &mut H, time: Duration) {
+    let end = std::time::Instant::now() + time;
+    while std::time::Instant::now() < end {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(h);
+}
+
+#[test]
+fn b_opens_the_browser_as_in_pxv() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30), picture(&d, "b.png", 50, 20)]);
+    keys(&mut h, "b");
+    key(&mut h, Key::ArrowRight);
+    key(&mut h, Key::Enter);
+    assert_eq!(name(&h), "b.png");
+}
+
+#[test]
+fn the_slideshow_moves_on_by_itself_until_escape() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30), picture(&d, "b.png", 50, 20)]);
+    h.state_mut().set_slideshow_interval(Duration::from_millis(300));
+    keys(&mut h, "s");
+    assert!(h.state().slideshow_running());
+    assert_eq!(name(&h), "a.png", "the first picture gets its full time");
+    wait(&mut h, Duration::from_millis(400));
+    assert_eq!(name(&h), "b.png");
+    key(&mut h, Key::Escape);
+    assert!(!h.state().slideshow_running());
+    let stopped_at = name(&h);
+    wait(&mut h, Duration::from_millis(500));
+    assert_eq!(name(&h), stopped_at);
+}
+
+#[test]
+fn a_prompt_holds_the_slideshow() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30), picture(&d, "b.png", 50, 20)]);
+    h.state_mut().set_slideshow_interval(Duration::from_millis(200));
+    keys(&mut h, "sr");
+    wait(&mut h, Duration::from_millis(400));
+    assert_eq!(name(&h), "a.png");
+}
+
+#[test]
+fn plus_and_minus_change_the_slideshow_interval_down_to_a_second() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30), picture(&d, "b.png", 50, 20)]);
+    let seconds = |h: &H| h.state().slideshow_interval().as_secs();
+    assert_eq!(seconds(&h), 4);
+    keys(&mut h, "+");
+    assert_eq!(seconds(&h), 5);
+    keys(&mut h, "------");
+    assert_eq!(seconds(&h), 1);
+}
+
+#[test]
+fn a_slideshow_of_one_picture_does_not_start() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30)]);
+    keys(&mut h, "s");
+    assert!(!h.state().slideshow_running());
 }

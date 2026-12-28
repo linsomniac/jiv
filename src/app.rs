@@ -4,6 +4,7 @@ use crate::{
     autocrop,
     browser::{Browser, Choice, file_name},
     canvas::{self, Canvas},
+    cli::{SHORTEST_INTERVAL, SLIDESHOW_INTERVAL},
     commands::{self, Cmd},
     files::{self, FileList},
     geometry::PxRect,
@@ -105,6 +106,10 @@ pub struct Jiv {
     /// The picture pixel under the pointer.
     pub(crate) pointer: Option<(u32, u32)>,
 
+    /// When the slideshow moves on, if it is running.
+    slideshow: Option<Instant>,
+    slideshow_interval: Duration,
+
     browsing: bool,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) prompt_in: ViewportId,
@@ -141,6 +146,8 @@ impl Jiv {
             selection: None,
             drag: None,
             pointer: None,
+            slideshow: None,
+            slideshow_interval: SLIDESHOW_INTERVAL,
             browsing: false,
             prompt: None,
             prompt_in: ViewportId::ROOT,
@@ -198,6 +205,50 @@ impl Jiv {
 
     // -----------------------------------------------------------------------------------------
     // Files
+
+    pub fn slideshow_interval(&self) -> Duration {
+        self.slideshow_interval
+    }
+
+    pub fn set_slideshow_interval(&mut self, interval: Duration) {
+        self.slideshow_interval = interval;
+        self.slideshow = self.slideshow.map(|_| Instant::now() + interval);
+    }
+
+    pub fn slideshow_running(&self) -> bool {
+        self.slideshow.is_some()
+    }
+
+    pub fn start_slideshow(&mut self) {
+        if self.files.paths().len() < 2 {
+            return self.say("A slideshow needs more than one picture");
+        }
+        self.browsing = false;
+        self.slideshow = Some(Instant::now() + self.slideshow_interval);
+        self.say_interval();
+    }
+
+    fn say_interval(&mut self) {
+        self.say(format!("Slideshow: {} s each", self.slideshow_interval.as_secs_f32()));
+    }
+
+    /// Every picture gets its full time, counted from when it is on screen and nothing is open
+    /// that the user is busy with.
+    fn run_slideshow(&mut self) {
+        let Some(due) = self.slideshow else { return };
+        let now = Instant::now();
+        let held = self.prompt.is_some() || self.menu_open || self.picking.is_some() || self.drag.is_some();
+        let due = if held || self.is_busy() {
+            now + self.slideshow_interval
+        } else if now >= due {
+            self.go(1);
+            now + self.slideshow_interval
+        } else {
+            due
+        };
+        self.slideshow = Some(due);
+        self.ctx.request_repaint_after(due - now);
+    }
 
     /// Bring what is shown in line with the file list and the finished background work.
     fn sync(&mut self) {
@@ -426,6 +477,7 @@ impl Jiv {
             Cmd::Next => self.go(1),
             Cmd::Previous => self.go(-1),
             Cmd::Browse => {
+                self.slideshow = None;
                 self.browsing = !self.browsing && !self.files.paths().is_empty();
                 self.browser.open_at(self.files.index());
                 if self.browsing && self.ctx.viewport_id() != ViewportId::ROOT {
@@ -468,6 +520,19 @@ impl Jiv {
                 let on = self.ctx.input_for(ViewportId::ROOT, |i| i.viewport().fullscreen.unwrap_or(false));
                 self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(!on));
             }
+            Cmd::Slideshow => {
+                if self.slideshow.take().is_some() {
+                    self.say("Slideshow stopped");
+                } else {
+                    self.start_slideshow();
+                }
+            }
+            Cmd::Longer | Cmd::Shorter => {
+                let (now, step) = (self.slideshow_interval, Duration::from_secs(1));
+                let new = if cmd == Cmd::Longer { now + step } else { now.saturating_sub(step) };
+                self.set_slideshow_interval(new.max(SHORTEST_INTERVAL));
+                self.say_interval();
+            }
             Cmd::Background => self.dark = !self.dark,
             Cmd::Select => {
                 if let Some(recipe) = self.recipe() {
@@ -478,7 +543,7 @@ impl Jiv {
             }
             Cmd::Crop => match self.selection {
                 Some(r) => self.edit("crop", |recipe| recipe.geometry.crop(r)),
-                None => self.say("Select something first: drag, or press s"),
+                None => self.say("Select something first: drag, or press S"),
             },
             Cmd::Autocrop => self.autocrop(),
             Cmd::Uncrop => {
@@ -605,7 +670,10 @@ impl Jiv {
             Key::ArrowDown => (0, 1),
             Key::Escape => {
                 let fullscreen = self.ctx.input_for(ViewportId::ROOT, |i| i.viewport().fullscreen);
-                if self.selection.take().is_some() {
+                if self.slideshow.take().is_some() {
+                    self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
+                    self.say("Slideshow stopped");
+                } else if self.selection.take().is_some() {
                 } else if fullscreen == Some(true) {
                     self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
                 } else {
@@ -655,7 +723,7 @@ impl Jiv {
             let text = match (&self.error, self.files.current()) {
                 (Some(e), _) => e.clone(),
                 (None, Some(p)) => format!("Loading {}…", file_name(p)),
-                (None, None) => "o  open images      V  browse      ?  all keys\n\nor drop files here".into(),
+                (None, None) => "o  open images      b  browse      ?  all keys\n\nor drop files here".into(),
             };
             let font = egui::FontId::proportional(16.0);
             let color = Color32::from_gray(170);
@@ -909,6 +977,7 @@ impl eframe::App for Jiv {
         }
         self.check_close();
         self.keys(&ctx);
+        self.run_slideshow();
         self.sync();
 
         let frame = egui::Frame::NONE.fill(Color32::from_gray(12));

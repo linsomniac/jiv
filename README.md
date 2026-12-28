@@ -8,6 +8,7 @@ successor to John Bradley's [xv](http://www.trilon.com/xv/), by way of
 jiv photo.jpg          # one picture
 jiv *.jpg ~/Photos     # several, and everything in a folder
 jiv                    # asks what to open
+jiv --fullscreen --slideshow=10 ~/Photos
 ```
 
 Press `?` for all keys, or right-click for the menu.
@@ -71,11 +72,12 @@ To save what you see instead, tick **Match screen resolution** when saving (`Ctr
 | Key | |
 |---|---|
 | `Space` / `Backspace` | next / previous picture |
-| `V` | thumbnails: arrows and `Enter` |
+| `b` | thumbnails: arrows and `Enter` |
+| `f` `s` | full screen, slideshow; `+` and `-` change its pace |
 | `<` `>` `,` `.` | zoom by half, double, 10% |
 | `n` `m` `M` | 1:1, shrink to fit, fill the screen |
 | `r` | resize: type `50%`, `800x600`, `800` or `x600` |
-| `s` | start a selection; arrows move it, `Shift` resizes, `Ctrl` goes by 10 |
+| `S` | start a selection; arrows move it, `Shift` resizes, `Ctrl` goes by 10 |
 | `c` `A` `U` | crop, autocrop, uncrop |
 | `t` `T` `h` `v` | rotate right, left; flip horizontally, vertically |
 | `e` `i` | color editor, image info |
@@ -87,9 +89,9 @@ On macOS, use `Cmd` for `Ctrl`.
 
 ## Coming from pxv
 
-The keys are the same, except:
+The keys of pxv 1.0.6 do the same here, except:
 
-- `u` undoes any edit, not just a crop. `U` takes back the crop but keeps later edits.
+- `U` takes back the crop but keeps later edits.
 - The arrow keys move the selection while there is one.
 - The color editor has no Apply button, because there is nothing to bake in.
 - "Grab" is gone. Paste a screenshot with `p` instead.
