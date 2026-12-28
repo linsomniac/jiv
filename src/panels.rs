@@ -1,17 +1,19 @@
 //! Everything around the picture: prompts, side windows, image info and the context menu.
 
 use crate::{
-    app::{Jiv, SIDE_WIDTH},
+    app::Jiv,
     browser::file_name,
     colors,
-    commands::{self, BINDINGS, Cmd},
-    drawing, metadata,
+    commands::{self, Cmd},
+    drawing, help, info,
+    recipe::Recipe,
     render::render,
-    save::{self, KeepMeta, SaveOptions},
+    save::{self, KeepMeta, QUALITY, SaveOptions},
     sizespec,
+    source::Source,
 };
 use egui::{
-    Context, Grid, Id, Key, Modifiers, RichText, ScrollArea, Slider, Ui, ViewportBuilder, ViewportId,
+    Context, Id, Key, Modifiers, RichText, ScrollArea, Slider, Ui, ViewportBuilder, ViewportId,
     text::{CCursor, CCursorRange},
     vec2,
 };
@@ -24,7 +26,6 @@ pub enum Prompt {
     Quit(usize),
     Print,
     Text(TextPrompt),
-    Help,
 }
 
 /// A text to be drawn on the picture.
@@ -61,8 +62,12 @@ pub struct SavePrompt {
     full: (u32, u32),
     screen: (u32, u32),
     match_screen: bool,
-    /// None if the source has no metadata to keep.
+    /// None if there is no metadata to keep.
     meta: Option<KeepMeta>,
+    /// Some of the metadata was changed.
+    meta_changed: bool,
+    /// Copy the compressed picture as it is. None if that is not possible.
+    exact: Option<bool>,
     /// The existing file the user has been warned about.
     warned: Option<PathBuf>,
     error: Option<String>,
@@ -70,15 +75,19 @@ pub struct SavePrompt {
 }
 
 impl SavePrompt {
-    pub fn new(path: &Path, full: (u32, u32), screen: (u32, u32), has_exif: bool) -> Self {
+    pub fn new(path: &Path, source: &Source, recipe: &Recipe, screen: (u32, u32)) -> Self {
+        let has_meta = source.exif.is_some() || !recipe.meta.is_empty();
+        let exact = recipe.leaves_pixels_alone(source.size()) && is_jpeg(path);
         Self {
             text: path.display().to_string(),
             dir: path.parent().unwrap_or(Path::new("")).to_owned(),
-            quality: 95,
-            full,
+            quality: QUALITY,
+            full: recipe.geometry.out,
             screen,
             match_screen: false,
-            meta: has_exif.then_some(KeepMeta::Strip),
+            meta: has_meta.then(|| recipe.meta.suggest()),
+            meta_changed: !recipe.meta.is_empty(),
+            exact: exact.then_some(true),
             warned: None,
             error: None,
             select_name: true,
@@ -101,6 +110,27 @@ impl SavePrompt {
         save::resolve_path(&path)
     }
 
+    fn size(&self) -> (u32, u32) {
+        if self.match_screen { self.screen } else { self.full }
+    }
+
+    /// Copying the picture exactly is an option for this name and size.
+    fn exact(&mut self) -> Option<&mut bool> {
+        let possible = is_jpeg(&self.path()) && self.size() == self.full;
+        self.exact.as_mut().filter(|_| possible)
+    }
+
+    /// Why the changed metadata will not be in the file.
+    fn meta_lost(&self) -> Option<&'static str> {
+        let holds = save::format_of(&self.path()).is_some_and(save::holds_metadata);
+        match self.meta {
+            _ if !self.meta_changed => None,
+            Some(KeepMeta::Strip) => Some("Your changes to the metadata will not be saved."),
+            _ if !holds => Some("Only JPEG, PNG and WebP files can hold your changes to the metadata."),
+            _ => None,
+        }
+    }
+
     /// Ready to write, or None after noting what is in the way.
     fn accept(&mut self) -> Option<SaveOptions> {
         let path = self.path();
@@ -112,11 +142,12 @@ impl SavePrompt {
         } else if path.exists() && self.warned.as_ref() != Some(&path) {
             self.warned = Some(path);
         } else {
+            let exact = self.exact().is_some_and(|e| *e);
             return Some(SaveOptions {
-                path,
-                quality: self.quality,
+                quality: (!exact).then_some(self.quality),
                 size: self.match_screen.then_some(self.screen),
                 meta: self.meta.unwrap_or(KeepMeta::Strip),
+                ..SaveOptions::new(path)
             });
         }
         None
@@ -172,7 +203,6 @@ impl Jiv {
             match &mut prompt {
                 Prompt::Resize(p) => resize_ui(ui, p),
                 Prompt::Save(p) => self.save_ui(ui, p),
-                Prompt::Help => help_ui(ui),
                 Prompt::Text(p) => {
                     ui.label("Text to draw:");
                     let all = std::mem::take(&mut p.select_all).then(|| (0, p.text.chars().count()));
@@ -196,7 +226,7 @@ impl Jiv {
             answer => answer,
         };
         match (answer, &mut prompt) {
-            (Answer::Cancel, _) | (Answer::Accept, Prompt::Help) => return,
+            (Answer::Cancel, _) => return,
             (Answer::Stay, _) => {}
             (Answer::Accept, Prompt::Resize(p)) => {
                 if let Ok((w, h)) = sizespec::parse(&p.text, p.current) {
@@ -248,7 +278,10 @@ impl Jiv {
             &mut p.match_screen,
             format!("Match screen resolution, {}×{}  ({shortcut})", p.screen.0, p.screen.1),
         );
-        if save::format_of(&p.path()) == Some(image::ImageFormat::Jpeg) {
+        if let Some(exact) = p.exact() {
+            ui.checkbox(exact, "Copy the unchanged picture exactly, without compressing it again");
+        }
+        if is_jpeg(&p.path()) && !p.exact().is_some_and(|e| *e) {
             ui.add(Slider::new(&mut p.quality, 1..=100).text("JPEG quality"));
         }
         if let Some(meta) = &mut p.meta {
@@ -260,9 +293,12 @@ impl Jiv {
             });
         }
         ui.add_space(4.0);
-        let (w, h) = if p.match_screen { p.screen } else { p.full };
+        let (w, h) = p.size();
         ui.label(format!("Writes {w}×{h} pixels to {}", file_name(&p.path())));
         let warn = ui.visuals().warn_fg_color;
+        if let Some(lost) = p.meta_lost() {
+            ui.colored_label(warn, lost);
+        }
         if let Some(e) = &p.error {
             ui.colored_label(warn, e);
         } else if p.warned.is_some() {
@@ -337,11 +373,21 @@ impl Jiv {
         }
         if let Some(at) = self.info_at {
             let id = info_id();
-            let builder = window("jiv: info", at, vec2(SIDE_WIDTH, 370.0));
+            let builder = window("jiv: info", at, info::SIZE);
             let close = ctx
                 .show_viewport_immediate(id, builder, |ui, class| self.side_window(ui, class, Self::info_ui));
             if close {
-                self.info_at = None;
+                self.close_info();
+            }
+        }
+        if let Some(at) = self.help_at {
+            let monitor = ctx.input(|i| i.viewport().monitor_size).unwrap_or(help::SIZE);
+            let builder = window("jiv: help", at, help::SIZE.min(monitor - vec2(40.0, 90.0)));
+            let close = ctx.show_viewport_immediate(help_id(), builder, |ui, class| {
+                self.side_window(ui, class, Self::help_ui)
+            });
+            if close {
+                self.help_at = None;
             }
         }
     }
@@ -350,6 +396,7 @@ impl Jiv {
         (id == colors_id() && self.colors_at.is_some())
             || (id == info_id() && self.info_at.is_some())
             || (id == draw_id() && self.draw_at.is_some())
+            || (id == help_id() && self.help_at.is_some())
     }
 
     /// True if the window should close.
@@ -364,7 +411,9 @@ impl Jiv {
             return false;
         }
         let ctx = ui.ctx().clone();
-        let escape = self.prompt.is_none() && ctx.input(|i| i.key_pressed(Key::Escape));
+        self.leave_text_field(&ctx);
+        // Closing this window is all it does then.
+        let escape = self.prompt.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let close = escape || ctx.input(|i| i.viewport().close_requested());
         // The keys of the main window work here too.
         self.keys(&ctx);
@@ -373,42 +422,6 @@ impl Jiv {
         });
         self.show_prompt(&ctx);
         close
-    }
-
-    fn info_ui(&mut self, ui: &mut Ui) {
-        let (Some(shown), Some(recipe)) = (&self.shown, self.recipe()) else {
-            ui.label("No picture");
-            return;
-        };
-        let (s, path) = (&shown.source, &shown.path);
-        let (w, h) = recipe.geometry.out;
-        let mut rows = vec![
-            ("File".to_owned(), file_name(path)),
-            ("Folder".into(), path.parent().unwrap_or(path).display().to_string()),
-        ];
-        if let Ok(m) = std::fs::metadata(path) {
-            rows.push(("Size on disk".into(), human_size(m.len())));
-        }
-        let kind = if s.is_gray { "gray" } else { "color" };
-        let alpha = if s.has_alpha { ", transparent" } else { "" };
-        rows.push(("Original".into(), format!("{}×{}, {}-bit {kind}{alpha}", s.width, s.height, s.bits())));
-        rows.push(("Result".into(), format!("{w}×{h}")));
-        let pixel = self.pointer.and_then(|(x, y)| Some(((x, y), self.pixel(x, y)?)));
-        rows.push((
-            "Pointer".into(),
-            pixel.map_or("–".into(), |((x, y), [r, g, b, a])| {
-                let alpha = if a == 255 { String::new() } else { format!(" alpha {a}") };
-                format!("{x},{y}: {r} {g} {b}  #{r:02x}{g:02x}{b:02x}{alpha}")
-            }),
-        ));
-        rows.extend(s.exif.as_deref().map(metadata::describe).unwrap_or_default());
-        Grid::new("info").num_columns(2).striped(true).show(ui, |ui| {
-            for (label, value) in rows {
-                ui.weak(label);
-                ui.add(egui::Label::new(value).wrap());
-                ui.end_row();
-            }
-        });
     }
 }
 
@@ -420,8 +433,16 @@ fn draw_id() -> ViewportId {
     ViewportId::from_hash_of("draw")
 }
 
-fn info_id() -> ViewportId {
+pub(crate) fn info_id() -> ViewportId {
     ViewportId::from_hash_of("info")
+}
+
+fn help_id() -> ViewportId {
+    ViewportId::from_hash_of("help")
+}
+
+fn is_jpeg(path: &Path) -> bool {
+    save::format_of(path) == Some(image::ImageFormat::Jpeg)
 }
 
 fn canvas_to_png(buf: &crate::render::Buf) -> Result<Vec<u8>, String> {
@@ -432,14 +453,6 @@ fn canvas_to_png(buf: &crate::render::Buf) -> Result<Vec<u8>, String> {
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(out.into_inner())
-}
-
-fn human_size(bytes: u64) -> String {
-    match bytes {
-        0..1000 => format!("{bytes} bytes"),
-        1000..1_000_000 => format!("{:.1} kB", bytes as f64 / 1e3),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
-    }
 }
 
 fn resize_ui(ui: &mut Ui, p: &mut ResizePrompt) -> Answer {
@@ -453,34 +466,6 @@ fn resize_ui(ui: &mut Ui, p: &mut ResizePrompt) -> Answer {
         Err(e) => ui.colored_label(ui.visuals().warn_fg_color, e),
     };
     buttons(ui, "Resize")
-}
-
-fn help_ui(ui: &mut Ui) -> Answer {
-    ui.label(RichText::new(format!("jiv {}", env!("CARGO_PKG_VERSION"))).heading());
-    ui.weak("In the spirit of John Bradley's xv");
-    let height = ui.ctx().content_rect().height() - 150.0;
-    ScrollArea::vertical().max_height(height.max(120.0)).show(ui, |ui| {
-        Grid::new("keys").num_columns(2).striped(true).show(ui, |ui| {
-            for b in BINDINGS {
-                let keys: Vec<String> = b.keys.iter().map(ToString::to_string).collect();
-                ui.strong(keys.join("  "));
-                ui.label(b.text);
-                ui.end_row();
-            }
-            for (keys, text) in [
-                ("Drag", "Select; drag the selection or its edges to change it"),
-                ("Arrows", "With a selection: move it. Shift resizes, Ctrl goes by 10"),
-                ("Shift+Arrows", "Without a selection: pan"),
-                ("Wheel, middle drag", "Pan. Ctrl+wheel zooms at the pointer"),
-                ("Esc", "End the slideshow or drawing, drop the selection, leave full screen, close panels"),
-            ] {
-                ui.strong(keys);
-                ui.add(egui::Label::new(text).wrap());
-                ui.end_row();
-            }
-        });
-    });
-    if ui.button("Close  (Esc)").clicked() { Answer::Cancel } else { Answer::Stay }
 }
 
 /// The context menu. Returns the chosen command.
@@ -505,7 +490,10 @@ pub fn menu(ui: &mut Ui) -> Option<Cmd> {
     });
     ui.separator();
     ui.menu_button("View", |ui| {
-        items(ui, &[Browse, Info, Normal, Fit, Fill, Double, Halve, Fullscreen, Slideshow, Background]);
+        items(
+            ui,
+            &[Browse, Info, EditInfo, Normal, Fit, Fill, Double, Halve, Fullscreen, Slideshow, Background],
+        );
     });
     ui.menu_button("Copy, paste, print", |ui| items(ui, &[Copy, Paste, Print]));
     items(ui, &[Help, Quit]);

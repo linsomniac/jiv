@@ -15,7 +15,7 @@ use egui::{
 };
 use std::sync::Arc;
 
-pub(crate) const SIZE: Vec2 = vec2(crate::app::SIDE_WIDTH, 610.0);
+pub(crate) const SIZE: Vec2 = vec2(crate::app::SIDE_WIDTH, 635.0);
 const CHANNELS: [&str; 4] = ["RGB", "R", "G", "B"];
 const MARKERS: f32 = 14.0;
 /// How close a press has to be to a curve point to grab it, in points.

@@ -1,7 +1,15 @@
 //! Drives the real application with real input events, without a window.
 use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
-use jiv::{app::Jiv, commands::BINDINGS, geometry::PxRect, shapes::Kind, tone::Curve};
+mod common;
+use jiv::{
+    app::Jiv,
+    commands::bindings,
+    geometry::PxRect,
+    metadata::{Field, Info},
+    shapes::Kind,
+    tone::Curve,
+};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -270,7 +278,7 @@ fn every_panel_can_be_shown() {
 
 #[test]
 fn no_key_is_bound_twice() {
-    let all: Vec<_> = BINDINGS.iter().flat_map(|b| b.keys).collect();
+    let all: Vec<_> = bindings().flat_map(|b| b.keys).collect();
     assert!(all.len() > 20);
     for (i, k) in all.iter().enumerate() {
         assert!(!all[..i].contains(k), "{k:?}");
@@ -689,4 +697,109 @@ fn a_label_that_vanished_while_its_text_was_being_changed_is_left_alone() {
     text(&mut h, "Moo");
     key(&mut h, Key::Enter);
     assert_eq!(kinds(&h), []);
+}
+
+fn meta(h: &H, field: Field) -> Option<String> {
+    h.state().recipe().unwrap().meta.get(field).map(str::to_owned)
+}
+fn info_of(p: &Path, field: Field) -> String {
+    Info::new(common::exif_of(p).as_deref()).value(field)
+}
+fn photo(d: &TempDir) -> PathBuf {
+    let p = d.path().join("photo.jpg");
+    common::jpeg_with_exif(&p);
+    p
+}
+
+#[test]
+fn a_caption_is_typed_undone_and_saved_without_asking_for_metadata() {
+    let d = TempDir::new().unwrap();
+    let p = photo(&d);
+    let mut h = start(std::slice::from_ref(&p));
+    keys(&mut h, "I");
+    keys(&mut h, "quit");
+    assert_eq!(meta(&h, Field::Caption).as_deref(), Some("quit"), "typed, not commands");
+    key(&mut h, Key::Enter);
+    keys(&mut h, "u");
+    assert_eq!(meta(&h, Field::Caption), None, "one undo step");
+    ctrl(&mut h, Key::Y);
+    assert_eq!(meta(&h, Field::Caption).as_deref(), Some("quit"));
+    ctrl(&mut h, Key::S);
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Enter);
+    assert_eq!(info_of(&p, Field::Caption), "quit");
+    assert_eq!(info_of(&p, Field::Model), "TestCam");
+    assert_eq!(info_of(&p, Field::Location), "", "the location is only kept on request");
+    assert_eq!(meta(&h, Field::Caption), None, "the file is the new original");
+}
+
+#[test]
+fn metadata_is_still_removed_when_none_of_it_was_changed() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[photo(&d)]);
+    ctrl(&mut h, Key::S);
+    text(&mut h, "copy");
+    key(&mut h, Key::Enter);
+    let copy = d.path().join("copy.jpg");
+    assert_eq!((info_of(&copy, Field::Model), size(&copy)), (String::new(), (20, 10)));
+    assert_eq!(jiv::source::Source::peek_size(&copy), Some((10, 20)), "still upright");
+}
+
+#[test]
+fn escape_leaves_a_text_field_before_anything_else() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[photo(&d)]);
+    keys(&mut h, "SI");
+    keys(&mut h, "x");
+    key(&mut h, Key::Escape);
+    assert!(h.query_by_label("Caption").is_some(), "the window is still open");
+    assert!(h.state().selection().is_some());
+    assert_eq!(meta(&h, Field::Caption).as_deref(), Some("x"));
+    keys(&mut h, "t");
+    assert_eq!(out(&h), (20, 10), "keys are commands again");
+}
+
+#[test]
+fn a_half_typed_date_changes_nothing() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[photo(&d)]);
+    keys(&mut h, "I");
+    for _ in 0..3 {
+        key(&mut h, Key::Tab);
+    }
+    ctrl(&mut h, Key::A);
+    keys(&mut h, "1999-1");
+    assert_eq!(meta(&h, Field::Taken), None);
+    assert!(h.query_by_label_contains("1999-12-31").is_some(), "says what is expected");
+    keys(&mut h, "2-31");
+    assert_eq!(meta(&h, Field::Taken).as_deref(), Some("1999-12-31 00:00:00"));
+}
+
+#[test]
+fn typed_metadata_belongs_to_one_picture() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[photo(&d), picture(&d, "b.png", 40, 30)]);
+    keys(&mut h, "I");
+    keys(&mut h, "mine");
+    key(&mut h, Key::Enter);
+    key(&mut h, Key::Space);
+    assert_eq!((name(&h).as_str(), meta(&h, Field::Caption)), ("b.png", None));
+    key(&mut h, Key::Backspace);
+    assert_eq!(meta(&h, Field::Caption).as_deref(), Some("mine"));
+}
+
+#[test]
+fn the_help_lists_every_command_and_keys_work_while_it_is_open() {
+    let d = TempDir::new().unwrap();
+    let mut h = start(&[picture(&d, "a.png", 40, 30)]);
+    keys(&mut h, "?");
+    for b in bindings() {
+        assert!(h.query_all_by_label(b.text).next().is_some(), "{}", b.text);
+    }
+    keys(&mut h, "St");
+    assert_eq!(out(&h), (30, 40));
+    keys(&mut h, "S");
+    key(&mut h, Key::Escape);
+    assert!(h.query_all_by_label("Rotate right").next().is_none(), "closed");
+    assert!(h.state().selection().is_some(), "and nothing else");
 }

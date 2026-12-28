@@ -11,8 +11,10 @@ use crate::{
     drawing::Drawing,
     files::{self, FileList},
     geometry::PxRect,
+    help::{self, HelpWindow},
+    info::InfoWindow,
     loader::Loader,
-    panels::{Prompt, ResizePrompt, SavePrompt},
+    panels::{Prompt, ResizePrompt, SavePrompt, info_id},
     recipe::{History, Recipe},
     render::{render, render_region, resample},
     save::{self, SaveOptions},
@@ -119,6 +121,11 @@ pub struct Jiv {
     pub(crate) colors_at: Option<Pos2>,
     pub(crate) colors: ColorsWindow,
     pub(crate) info_at: Option<Pos2>,
+    pub(crate) info: InfoWindow,
+    pub(crate) help_at: Option<Pos2>,
+    pub(crate) help: HelpWindow,
+    /// The window in which a text field had the keyboard in the previous frame.
+    typing_in: Option<ViewportId>,
     /// Set while drawing.
     pub(crate) draw_at: Option<Pos2>,
     pub(crate) drawing: Drawing,
@@ -161,6 +168,10 @@ impl Jiv {
             colors_at: None,
             colors: ColorsWindow::default(),
             info_at: None,
+            info: InfoWindow::default(),
+            help_at: None,
+            help: HelpWindow::default(),
+            typing_in: None,
             draw_at: None,
             drawing: Drawing::default(),
             menu_open: false,
@@ -249,6 +260,8 @@ impl Jiv {
         let now = Instant::now();
         let held = self.prompt.is_some()
             || self.menu_open
+            || self.help_at.is_some()
+            || self.typing_in.is_some()
             || self.picking.is_some()
             || self.drag.is_some()
             || self.is_drawing();
@@ -369,6 +382,7 @@ impl Jiv {
         let (tx, result) = channel();
         let (source, ctx) = (shown.source.clone(), self.ctx.clone());
         let (of, to) = (shown.path.clone(), save::resolve_path(&opts.path));
+        let opts = SaveOptions { original: Some(of.clone()), ..opts };
         let size = opts.size.unwrap_or(recipe.geometry.out);
         let written = recipe.clone();
         std::thread::spawn(move || {
@@ -515,8 +529,7 @@ impl Jiv {
             Cmd::Save => {
                 if let (Some(shown), Some(recipe), Some(layout)) = (&self.shown, self.recipe(), self.layout())
                 {
-                    let has_exif = shown.source.exif.is_some();
-                    let prompt = SavePrompt::new(&shown.path, recipe.geometry.out, layout.size, has_exif);
+                    let prompt = SavePrompt::new(&shown.path, &shown.source, &recipe, layout.size);
                     self.ask(Prompt::Save(prompt));
                 }
             }
@@ -621,8 +634,17 @@ impl Jiv {
                     self.colors_at = Some(self.beside(0.0));
                 }
             }
-            Cmd::Info => self.info_at = if self.info_at.is_some() { None } else { Some(self.beside(60.0)) },
-            Cmd::Help => self.ask(Prompt::Help),
+            Cmd::Info if self.info_at.is_some() => self.close_info(),
+            Cmd::Info => self.info_at = Some(self.beside(60.0)),
+            Cmd::EditInfo => {
+                if self.info_at.is_some() {
+                    self.ctx.send_viewport_cmd_to(info_id(), ViewportCommand::Focus);
+                }
+                self.info_at.get_or_insert(self.beside(60.0));
+                self.info.focus = true;
+            }
+            Cmd::Help if self.help_at.is_some() => self.help_at = None,
+            Cmd::Help => self.help_at = Some(self.centered(help::SIZE)),
         }
     }
 
@@ -631,6 +653,24 @@ impl Jiv {
         let v = self.ctx.input_for(ViewportId::ROOT, |i| i.viewport().clone());
         let at = v.outer_rect.map(|r| view::beside(r, v.monitor_size, SIDE_WIDTH));
         at.unwrap_or(pos2(40.0, 40.0)) + vec2(0.0, down)
+    }
+
+    /// Where to open a window of this size in the middle of the main one.
+    fn centered(&self, size: Vec2) -> Pos2 {
+        let v = self.ctx.input_for(ViewportId::ROOT, |i| i.viewport().clone());
+        let (Some(main), Some(monitor)) = (v.outer_rect, v.monitor_size) else { return pos2(40.0, 40.0) };
+        view::keep_on_screen(Rect::from_center_size(main.center(), size), size, monitor)
+    }
+
+    /// Esc in a text field only leaves the field. By now it has already done so, which is why
+    /// the previous frame has to be remembered.
+    pub(crate) fn leave_text_field(&mut self, ctx: &Context) {
+        let here = ctx.viewport_id();
+        if ctx.text_edit_focused() {
+            self.typing_in = Some(here);
+        } else if self.typing_in.take_if(|v| *v == here).is_some() && self.prompt.is_none() {
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        }
     }
 
     /// AIDEV-NOTE: The prompt appears in the window the key was pressed in, because that is the
@@ -711,7 +751,8 @@ impl Jiv {
             Key::ArrowDown => (0, 1),
             Key::Escape => {
                 let fullscreen = self.ctx.input_for(ViewportId::ROOT, |i| i.viewport().fullscreen);
-                if self.slideshow.take().is_some() {
+                if self.help_at.take().is_some() {
+                } else if self.slideshow.take().is_some() {
                     self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
                     self.say("Slideshow stopped");
                 } else if self.is_drawing() {
@@ -721,7 +762,7 @@ impl Jiv {
                     self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Fullscreen(false));
                 } else if self.colors.pick.take().is_none() {
                     self.close_colors();
-                    self.info_at = None;
+                    self.close_info();
                 }
                 return true;
             }
@@ -1046,6 +1087,7 @@ impl eframe::App for Jiv {
             self.open(&dropped);
         }
         self.check_close();
+        self.leave_text_field(&ctx);
         self.keys(&ctx);
         self.run_slideshow();
         self.sync();

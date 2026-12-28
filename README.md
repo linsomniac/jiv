@@ -84,6 +84,19 @@ is overwritten. Shapes follow later crops and rotations, and stay sharp at any s
 Text can be in any script your fonts have, but right-to-left and joined scripts such as Arabic are
 not laid out properly yet.
 
+## Metadata
+
+The info window (`i`) shows what the file says about the picture. Caption, artist, copyright, date,
+camera, lens and location can be changed there; each change can be undone like any other edit.
+Empty a field to remove it. Locations can be typed as `40.5, -105.25` or `40°30'N 105°15'W`.
+
+Metadata is **removed** on saving unless you keep it. If you changed some, the save window suggests
+keeping it, but without the location unless you typed that yourself. JPEG, PNG and WebP files can
+hold metadata.
+
+A JPEG whose picture you did not change is saved without compressing it again, so a new caption
+costs no quality.
+
 ## The screen is not the picture
 
 Zooming and window size never affect what is saved. A 4K picture on a Full HD screen saves as 4K.
@@ -102,7 +115,8 @@ To save what you see instead, tick **Match screen resolution** when saving (`Ctr
 | `S` | start a selection; arrows move it, `Shift` resizes, `Ctrl` goes by 10 |
 | `c` `A` `U` | crop, autocrop, uncrop |
 | `t` `T` `h` `v` | rotate right, left; flip horizontally, vertically |
-| `e` `i` | color window, image info |
+| `e` | color window |
+| `i` `I` | image info; `I` starts typing a caption |
 | `d` `1` … `8` | draw; the numbers choose the tool |
 | `u` `Ctrl+R` `R` | undo, redo, back to the original |
 | `y` `p` | copy the result, paste an image |
@@ -118,6 +132,7 @@ The keys of pxv 1.0.6 do the same here, except:
 - The arrow keys move the selection while there is one.
 - The color window has no Apply button, because there is nothing to bake in.
 - Drawing has no Done or Cancel. Shapes stay changeable, and lie over the color adjustments.
+- Changed metadata is kept on saving by default; pxv drops it unless you tick a box.
 - "Grab" is gone. Paste a screenshot with `p` instead.
 
 ## Files
@@ -126,8 +141,7 @@ Reads and writes PNG, JPEG, TIFF, WebP, GIF, BMP, PPM/PGM, ICO, QOI and TGA. PBM
 is written losslessly, and of an animation only the first frame is shown. 16-bit PNG and TIFF stay
 16-bit.
 
-Metadata such as camera and location is **removed** on saving unless you choose to keep it; color
-profiles are kept wherever the format has room for them.
+Color profiles are kept wherever the format has room for them.
 
 ## Building
 

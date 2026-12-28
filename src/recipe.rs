@@ -1,6 +1,6 @@
 //! What to do to a source, and the undo history of it.
 
-use crate::{adjust::Adjust, geometry::Geometry, shapes::Shape};
+use crate::{adjust::Adjust, geometry::Geometry, metadata::Changes, shapes::Shape};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -9,11 +9,22 @@ pub struct Recipe {
     pub adjust: Adjust,
     /// Drawn over the picture, the last one on top. Shared between undo steps.
     pub shapes: Vec<Arc<Shape>>,
+    pub meta: Changes,
 }
 
 impl Recipe {
     pub fn new((w, h): (u32, u32)) -> Self {
-        Self { geometry: Geometry::new(w, h), adjust: Adjust::default(), shapes: Vec::new() }
+        Self {
+            geometry: Geometry::new(w, h),
+            adjust: Adjust::default(),
+            shapes: Vec::new(),
+            meta: Changes::default(),
+        }
+    }
+
+    /// Nothing that shows was changed, at most the metadata.
+    pub fn leaves_pixels_alone(&self, source_size: (u32, u32)) -> bool {
+        *self == Self { meta: self.meta.clone(), ..Self::new(source_size) }
     }
 }
 

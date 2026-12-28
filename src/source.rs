@@ -1,10 +1,13 @@
 //! Decoded, immutable originals.
 
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
-use std::path::Path;
+use std::{
+    io::{BufRead, Cursor, Seek},
+    path::Path,
+};
 
 /// Straight (not premultiplied) RGBA, at the depth the file had.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Pixels {
     U8(Vec<[u8; 4]>),
     U16(Vec<[u16; 4]>),
@@ -42,11 +45,16 @@ impl Source {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        Self::decode(path).map_err(|e| e.to_string())
+        let reader = ImageReader::open(path).map_err(|e| e.to_string())?;
+        Self::decode(reader).map_err(|e| e.to_string())
     }
 
-    fn decode(path: &Path) -> Result<Self, image::ImageError> {
-        let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    pub fn from_bytes(file: &[u8]) -> Result<Self, String> {
+        Self::decode(ImageReader::new(Cursor::new(file))).map_err(|e| e.to_string())
+    }
+
+    fn decode<R: BufRead + Seek>(reader: ImageReader<R>) -> Result<Self, image::ImageError> {
+        let mut reader = reader.with_guessed_format()?;
         // The default limit rejects large scans; this still stops a malicious header.
         let mut limits = Limits::default();
         limits.max_alloc = Some(4 << 30);

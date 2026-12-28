@@ -1,7 +1,8 @@
 //! Writing the result to a file.
 
+pub use crate::metadata::KeepMeta;
 use crate::{
-    metadata,
+    jpeg as jpeg_file, metadata,
     recipe::Recipe,
     render::{Buf, render},
     source::Source,
@@ -16,18 +17,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeepMeta {
-    Strip,
-    WithoutLocation,
-    All,
-}
+pub const QUALITY: u8 = 95;
 
 #[derive(Clone, Debug)]
 pub struct SaveOptions {
     pub path: PathBuf,
-    /// JPEG quality.
-    pub quality: u8,
+    /// JPEG quality. None for the best there is: an unchanged JPEG is not compressed again.
+    pub quality: Option<u8>,
+    /// Where the source came from.
+    pub original: Option<PathBuf>,
     /// Render at this size instead of the recipe's own ("Match screen resolution").
     pub size: Option<(u32, u32)>,
     pub meta: KeepMeta,
@@ -35,7 +33,7 @@ pub struct SaveOptions {
 
 impl SaveOptions {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into(), quality: 95, size: None, meta: KeepMeta::Strip }
+        Self { path: path.into(), quality: None, original: None, size: None, meta: KeepMeta::Strip }
     }
 }
 
@@ -69,17 +67,38 @@ pub fn save(src: &Source, recipe: &Recipe, opts: &SaveOptions) -> Result<Vec<Str
     }
     let path = resolve_path(&opts.path);
     let format = format_of(&path).ok_or("unknown format")?;
+    if format == ImageFormat::Jpeg
+        && let Some(file) = copy_jpeg(src, &recipe, opts)
+    {
+        write_atomically(&path, |w| Ok(w.write_all(&file)?))?;
+        return Ok(Vec::new());
+    }
     let img = to_image(render(src, &recipe), src, format, &path);
-    let exif = match opts.meta {
-        KeepMeta::Strip => None,
-        keep => src.exif.as_deref().and_then(|e| metadata::for_saving(e, keep == KeepMeta::All)),
-    };
+    let exif = metadata::for_saving(src.exif.as_deref(), &recipe.meta, opts.meta, false);
     let space: &[u8] = if img.color().has_color() { b"RGB " } else { b"GRAY" };
     // A profile for another kind of pixels (say, a CMYK JPEG's) would garble the colors.
     let icc = src.icc.clone().filter(|p| p.get(16..20) == Some(space));
     let mut extras = Extras { icc, exif, notes: Vec::new() };
-    write_atomically(&path, |w| encode(w, &img, format, opts.quality, &mut extras))?;
+    write_atomically(&path, |w| encode(w, &img, format, opts.quality.unwrap_or(QUALITY), &mut extras))?;
     Ok(extras.notes)
+}
+
+/// The original file with other metadata, if its picture can stay exactly as it is.
+fn copy_jpeg(src: &Source, recipe: &Recipe, opts: &SaveOptions) -> Option<Vec<u8>> {
+    if opts.quality.is_some() || !recipe.leaves_pixels_alone(src.size()) {
+        return None;
+    }
+    let file = fs::read(opts.original.as_ref()?).ok()?;
+    let exif = metadata::for_saving(src.exif.as_deref(), &recipe.meta, opts.meta, true);
+    let copy = jpeg_file::with_exif(&file, exif.as_deref())?;
+    // Proves that the file did not change since it was opened, and that the copy is sound.
+    let back = Source::from_bytes(&copy).ok()?;
+    (back.size() == src.size() && back.pixels == src.pixels).then_some(copy)
+}
+
+/// Whether files of this format can carry metadata.
+pub fn holds_metadata(format: ImageFormat) -> bool {
+    matches!(format, ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)
 }
 
 /// Reduce to the pixel layout the format and the picture call for.

@@ -1,8 +1,8 @@
 mod common;
 use common::*;
-use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
+use image::DynamicImage;
 use jiv::{
-    metadata,
+    metadata::{Field, Info},
     recipe::Recipe,
     save::{KeepMeta, SaveOptions, resolve_path, save},
     source::{Pixels, Source},
@@ -121,42 +121,6 @@ fn overwriting_keeps_permissions_and_symlinks() {
     assert!(fs::metadata(&real).unwrap().len() > 0);
 }
 
-fn sample_exif() -> Vec<u8> {
-    use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
-    let ascii =
-        |t, s: &str| Field { tag: t, ifd_num: In::PRIMARY, value: Value::Ascii(vec![s.as_bytes().to_vec()]) };
-    let fields = [
-        ascii(Tag::Model, "TestCam"),
-        ascii(Tag::GPSLatitudeRef, "N"),
-        Field {
-            tag: Tag::GPSLatitude,
-            ifd_num: In::PRIMARY,
-            value: Value::Rational(vec![
-                Rational { num: 40, denom: 1 },
-                Rational { num: 30, denom: 1 },
-                Rational { num: 0, denom: 1 },
-            ]),
-        },
-        Field { tag: Tag::Orientation, ifd_num: In::PRIMARY, value: Value::Short(vec![6]) },
-        Field { tag: Tag::PixelXDimension, ifd_num: In::PRIMARY, value: Value::Long(vec![9999]) },
-    ];
-    let mut w = Writer::new();
-    fields.iter().for_each(|f| w.push_field(f));
-    let mut out = std::io::Cursor::new(Vec::new());
-    w.write(&mut out, false).unwrap();
-    out.into_inner()
-}
-
-fn jpeg_with_exif(p: &Path) {
-    let mut e = image::codecs::jpeg::JpegEncoder::new(fs::File::create(p).unwrap());
-    e.set_exif_metadata(sample_exif()).unwrap();
-    e.write_image(&vec![90; 20 * 10 * 3], 20, 10, image::ExtendedColorType::Rgb8).unwrap();
-}
-
-fn exif_of(p: &Path) -> Option<Vec<u8>> {
-    ImageReader::open(p).unwrap().into_decoder().unwrap().exif_metadata().unwrap()
-}
-
 #[test]
 fn metadata_is_stripped_unless_asked_for() {
     let d = tempfile::tempdir().unwrap();
@@ -173,15 +137,15 @@ fn metadata_is_stripped_unless_asked_for() {
     o.meta = KeepMeta::All;
     save(&src, &r, &o).unwrap();
     let kept = exif_of(&b).unwrap();
-    assert!(metadata::has_location(&kept));
-    assert!(metadata::describe(&kept).iter().any(|(k, v)| k == "Camera" && v.contains("TestCam")));
+    assert_eq!(Info::new(Some(&kept)).value(Field::Location), "40.5, -105.25");
+    assert_eq!(Info::new(Some(&kept)).value(Field::Model), "TestCam");
     assert_eq!(Source::load(&b).unwrap().width, 10, "must not be rotated a second time");
 
     o.meta = KeepMeta::WithoutLocation;
     save(&src, &r, &o).unwrap();
     let kept = exif_of(&b).unwrap();
-    assert!(!metadata::has_location(&kept));
-    assert!(metadata::describe(&kept).iter().any(|(k, _)| k == "Camera"));
+    assert_eq!(Info::new(Some(&kept)).value(Field::Location), "");
+    assert_eq!(Info::new(Some(&kept)).value(Field::Model), "TestCam");
 }
 
 #[test]
