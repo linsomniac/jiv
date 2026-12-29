@@ -4,6 +4,8 @@ A keyboard-driven image viewer and editor for Linux, macOS and Windows. It is a 
 successor to John Bradley's [xv](http://www.trilon.com/xv/), by way of
 [pxv](https://github.com/linsomniac/pxv).
 
+https://github.com/user-attachments/assets/68e685d0-ab21-4790-9651-5cc40733fcc9
+
 ```sh
 jiv photo.jpg          # one picture
 jiv *.jpg ~/Photos     # several, and everything in a folder
